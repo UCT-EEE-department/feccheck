@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UNSEAT — UCT EEE Undergraduate Student Enrolment &amp; Advising Tool</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+</head>
+<body>
+  <header class="topbar no-print">
+    <div>
+      <h1>UNSEAT <span style="font-weight:400; font-size:0.95rem; opacity:0.92;">— Undergraduate Student Enrolment &amp; Advising Tool</span></h1>
+      <div class="sub">UCT Electrical Engineering • Deterministic <code>FECCheck</code> Audit • 2026 Timetable &amp; Prerequisite Verifier • PeopleSoft Certificate</div>
+    </div>
+    <div class="status-pills">
+      <a href="./index.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">← All Apps</a>
+      <a href="./student.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">Student Planner →</a>
+      <span class="pill warn" id="engineStatus">Loading Python Engine…</span>
+      <span class="pill warn" id="crsPill">No CRS Loaded</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Step 1: OneDrive CRS File Loader -->
+    <section class="card no-print">
+      <div class="crs-bar">
+        <div class="crs-info" id="crsSummaryText">
+          <strong>1. Load Departmental CRS File:</strong> Click <em>Load CRS CSV</em> and open
+          <code>OneDrive - University of Cape Town / EE Department / FEC / CURRENT_ADVISING_CRS.csv</code>.
+          <div style="font-size:0.8rem; color:#475569; margin-top:0.2rem;">
+            POPIA-Safe: Processed &amp; cached 100% locally in your browser. Student data is never uploaded anywhere.
+          </div>
+        </div>
+        <div class="controls-row">
+          <input type="file" id="crsFileInput" accept=".csv,.txt" style="display:none;" onchange="handleFilePicked(this.files[0])" />
+          <button class="primary" onclick="document.getElementById('crsFileInput').click()">Load / Update CRS CSV</button>
+          <button class="secondary small" id="clearCacheBtn" onclick="clearCachedCrs()" style="display:none;">Clear Cached CRS</button>
+        </div>
+      </div>
+      <div id="crsWarningBanner" class="banner warn" style="display:none;"></div>
+    </section>
+
+    <!-- Step 2: Student Lookup & Simulation Bar -->
+    <section class="card no-print">
+      <div class="controls-row">
+        <strong>2. Find Student:</strong>
+        <input type="text" id="searchInput" placeholder="Type Campus ID or Surname…" oninput="filterStudents()" disabled />
+        <select id="studentSelect" onchange="onStudentSelected()" disabled>
+          <option value="">-- Load CRS CSV first --</option>
+        </select>
+        <label style="font-size:0.82rem; display:inline-flex; align-items:center; gap:0.3rem;">
+          <input type="checkbox" id="eeeOnlyCheck" checked onchange="filterStudents()" />
+          EEE only
+        </label>
+        <span style="margin-left:auto; display:inline-flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+          <label style="font-size:0.82rem;">Stream / Transfer:</label>
+          <select id="asProgramSelect" onchange="rerunAudit()" disabled>
+            <option value="">Student's Current Programme</option>
+            <option value="EB009">EB009 — Electrical Eng</option>
+            <option value="EB011">EB011 — Mechatronics</option>
+            <option value="EB022">EB022 — Elec &amp; Computer Eng</option>
+            <option value="EB809">EB809 — Electrical (ASPECT)</option>
+            <option value="EB811">EB811 — Mechatronics (ASPECT)</option>
+            <option value="EB822">EB822 — Elec &amp; Comp (ASPECT)</option>
+          </select>
+          <button class="secondary small" id="assumePassAllBtn" onclick="toggleAssumeAllCurrentPassed()" disabled>
+            Assume Current/Pending Passed
+          </button>
+          <button class="secondary small" id="resetSimBtn" onclick="resetOverrides()" disabled>
+            Reset Overrides
+          </button>
+        </span>
+      </div>
+      <div id="auditErrorBanner" class="banner err" style="display:none;"></div>
+    </section>
+
+    <!-- Main Workspace (shown once a student is selected) -->
+    <div id="workspaceArea" style="display:none;">
+      <nav class="tabs no-print">
+        <button class="tab-btn active" data-tab="tab-audit" onclick="switchTab('tab-audit')">1. Academic Standing &amp; Degree Audit</button>
+        <button class="tab-btn" data-tab="tab-reg" onclick="switchTab('tab-reg')">2. Proposed Registration &amp; Clashes (UNSEAT)</button>
+        <button class="tab-btn" data-tab="tab-cert" onclick="switchTab('tab-cert')">3. PeopleSoft Certificate &amp; Concessions</button>
+        <button class="tab-btn" data-tab="tab-ai" onclick="switchTab('tab-ai')">4. Ask Free AI Staff Advisor (POPIA-Safe)</button>
+      </nav>
+
+      <!-- TAB 1: Standing & Audit -->
+      <section id="tab-audit" class="tab-panel active">
+        <div class="card">
+          <div id="standingHeader"></div>
+          <div class="standing-grid" id="standingStats"></div>
+          <div id="honoursAndAaBanner"></div>
+        </div>
+
+        <div class="card">
+          <h2>Current / Most Recent Year Courses <span style="font-weight:400; font-size:0.82rem; color:#475569;">(Click Pass/Fail to test What-Ifs &amp; unlock prerequisites)</span></h2>
+          <div id="currentCoursesTable"></div>
+
+          <h3>FECCheck Progression Scenarios</h3>
+          <div id="scenariosTable"></div>
+        </div>
+
+        <div class="card">
+          <h2>Degree Audit Checklist (<code>tcert</code>)</h2>
+          <div id="degreeAuditContent"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Registration & Clash Checker -->
+      <section id="tab-reg" class="tab-panel">
+        <div class="two-col">
+          <div class="card">
+            <h2>Candidate Courses</h2>
+            <div class="controls-row" style="margin-bottom:0.6rem;">
+              <button class="primary small" onclick="autoSelectEligibleCores()">Auto-Pick Eligible Cores</button>
+              <button class="secondary small" onclick="clearProposed()">Clear All</button>
+            </div>
+            <div class="cand-list" id="candidateList"></div>
+
+            <h3 style="margin-top:0.9rem;">Add Any Course Code</h3>
+            <div class="controls-row">
+              <input type="text" id="customCourseInput" list="allCoursesDatalist" placeholder="e.g. EEE3088F or HUB4049F" style="min-width:170px; flex:1;" />
+              <datalist id="allCoursesDatalist"></datalist>
+              <button class="secondary" onclick="addCustomCourse()">Add</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="card">
+              <h2>Proposed Registration Validation</h2>
+              <div id="creditMeterBox"></div>
+              <div id="proposalChecksTable"></div>
+            </div>
+
+            <div class="card">
+              <h2>2026 Timetable Grid &amp; Clash Check</h2>
+              <div id="clashSummaryBanner"></div>
+              <h3>Semester 1 (<code>F</code>)</h3>
+              <div id="ttSem1"></div>
+              <h3>Semester 2 (<code>S</code> / <code>C</code>)</h3>
+              <div id="ttSem2"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Provisional Registration Certificate & Concessions -->
+      <section id="tab-cert" class="tab-panel">
+        <div class="card no-print">
+          <h2>Advisor Sign-Off Details <span style="font-weight:400; font-size:0.82rem; color:#475569;">(Saved in your browser for next student)</span></h2>
+          <div class="controls-row" style="margin-bottom:0.65rem;">
+            <input type="text" id="advisorName" placeholder="Advisor Name (e.g. A/Prof F. Nicolls)" oninput="saveAdvisorMeta(); renderCertificate();" style="min-width:240px;" />
+            <input type="text" id="advisorEmail" placeholder="Advisor Email (e.g. fred.nicolls@uct.ac.za)" oninput="saveAdvisorMeta(); renderCertificate();" style="min-width:240px;" />
+            <label style="font-size:0.84rem;">Reg Year:
+              <select id="regYearSelect" onchange="renderCertificate()">
+                <option value="2026">2026</option>
+                <option value="2027" selected>2027</option>
+              </select>
+            </label>
+          </div>
+          <div>
+            <label style="font-size:0.84rem; font-weight:600; display:block; margin-bottom:0.25rem;">Advisor Notes / Concession Motivation (printed on certificate):</label>
+            <textarea id="advisorNotes" rows="3" style="width:100%;" placeholder="Optional conditions, prerequisite waiver motivation, or timetable clash note for PeopleSoft / HoD approval…" oninput="renderCertificate()"></textarea>
+          </div>
+          <div class="controls-row" style="margin-top:0.75rem;">
+            <button class="primary" onclick="window.print()">Print / Save PDF (PeopleSoft Attachment)</button>
+            <button class="secondary" onclick="copyCertificateText()">Copy Summary for Student Email / PeopleSoft</button>
+            <span id="certCopyStatus" style="color:#15803d; font-weight:600; font-size:0.85rem;"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="cert-sheet" id="certificatePreview"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Free AI Staff Advisor Handoff -->
+      <section id="tab-ai" class="tab-panel">
+        <div class="card">
+          <h2>Ask Free AI Staff Advisor ($0 — Zero Subscriptions Required)</h2>
+          <div class="banner ok">
+            <strong>POPIA Protected &amp; Zero Hallucination Math:</strong> Clicking <em>Copy Prompt + Anonymised Audit</em> copies the official EEE Staff Advisor instructions <strong>plus</strong> the exact deterministic <code>FECCheck</code> audit and proposed course/clash checks computed above—with the student's Name, Campus ID, and Empl ID completely stripped (<code>[REDACTED]</code>).
+          </div>
+
+          <div style="margin:0.75rem 0;">
+            <label style="font-weight:600; font-size:0.86rem; display:block; margin-bottom:0.25rem;">Optional specific question to append for the AI:</label>
+            <input type="text" id="aiQuestionInput" style="width:100%;" placeholder="e.g. Draft a short concession motivation and suggest the safest 2027 load given N+1 limits." />
+          </div>
+
+          <div class="controls-row" style="margin:0.9rem 0;">
+            <button class="primary" onclick="copyAiBundle()">1. Copy Prompt + Anonymised FECCheck Audit</button>
+            <span id="aiCopyStatus" style="color:#15803d; font-weight:700;"></span>
+          </div>
+
+          <h3>2. Open Your Preferred Free AI &amp; Paste (<code>Ctrl+V</code> / <code>Cmd+V</code>):</h3>
+          <div class="controls-row">
+            <a class="btn-link secondary" href="https://copilot.microsoft.com/" target="_blank" rel="noopener">Open Microsoft Copilot (UCT Login)</a>
+            <a class="btn-link secondary" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT (Free)</a>
+            <a class="btn-link secondary" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude (Free)</a>
+            <a class="btn-link secondary" href="https://gemini.google.com/app" target="_blank" rel="noopener">Open Google Gemini (Free)</a>
+          </div>
+
+          <details style="margin-top:1rem;">
+            <summary style="cursor:pointer; font-weight:600; color:#003b5c;">Preview Anonymised Audit Sent to AI</summary>
+            <pre id="aiAnonPreview" style="background:#f1f5f9; padding:0.75rem; border-radius:6px; overflow-x:auto; font-size:0.8rem; max-height:320px;"></pre>
+          </details>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
