@@ -1440,61 +1440,38 @@ class FECCheck:
         
         tcert_data = []
 
+        passed_ev_by_course: Dict[str, List[str]] = {}
+        if not srecp_df.empty:
+            for c_val, yt_val in zip(srecp_df['course'].tolist(), srecp_df['yt'].tolist()):
+                passed_ev_by_course.setdefault(c_val, []).append(f"{c_val}({int(yt_val)})")
+
         # --- Helper for checking a core requirement (direct or equivalent) ---
         def check_course_satisfied(req_course):
-            is_satisfied = False
-            sat_evidence = []
-            srecp_indices = []
+            direct = passed_ev_by_course.get(req_course)
+            if direct:
+                return True, ','.join(direct)
 
-            # 1. Direct Course Match
-            try:
-                # Get the index of the passed course in srecp
-                srecp_match_indices = srecp_df[srecp_df['course'] == req_course].index.tolist()
-                if srecp_match_indices:
-                    is_satisfied = True
-                    srecp_indices.extend(srecp_match_indices)
-            except:
-                pass # Course not found
-
-            # 2. Equivalences Check
-            if not is_satisfied:
-                for equiv_list in cequivs:
-                    if equiv_list[0] == req_course:
-                        for item in equiv_list[1:]:
-                            if isinstance(item, (list, tuple)):
-                                all_satisfied = True
-                                current_match_indices = []
-                                for sub_course in item:
-                                    matches = srecp_df[srecp_df['course'] == sub_course].index.tolist()
-                                    if matches:
-                                        current_match_indices.extend(matches)
-                                    else:
-                                        all_satisfied = False
-                                        break
-                                
-                                if all_satisfied:
-                                    is_satisfied = True
-                                    srecp_indices.extend(current_match_indices)
+            for equiv_list in cequivs:
+                if equiv_list[0] == req_course:
+                    for item in equiv_list[1:]:
+                        if isinstance(item, (list, tuple)):
+                            combined_ev = []
+                            all_satisfied = True
+                            for sub_course in item:
+                                sub_ev = passed_ev_by_course.get(sub_course)
+                                if sub_ev:
+                                    combined_ev.extend(sub_ev)
+                                else:
+                                    all_satisfied = False
                                     break
-                            else:
-                                try:
-                                    srecp_match_indices = srecp_df[srecp_df['course'] == item].index.tolist()
-                                    if srecp_match_indices:
-                                        is_satisfied = True
-                                        srecp_indices.extend(srecp_match_indices)
-                                        break
-                                except:
-                                    pass
-                        if is_satisfied: break
+                            if all_satisfied:
+                                return True, ','.join(combined_ev)
+                        else:
+                            alt_ev = passed_ev_by_course.get(item)
+                            if alt_ev:
+                                return True, ','.join(alt_ev)
 
-            # Build evidence string (using the original srec index via pipmap)
-            # Find the original index for evidence string
-            if srecp_indices:
-                for idx in srecp_indices:
-                    original_srec_index = srecp_df.index[srecp_df.index == idx].values[0]
-                    sat_evidence.append(f"{srec_df.loc[original_srec_index, 'course']}({int(srec_df.loc[original_srec_index, 'yt'])})")
-
-            return is_satisfied, ','.join(sat_evidence)
+            return False, ''
 
         # --- Check Core ---
         core = list(pg['core'])

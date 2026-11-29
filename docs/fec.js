@@ -248,7 +248,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261129c";
+    const v = "?v=20261129d";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -410,6 +410,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   currentCrsCacheKey = `${fileName}_${lastModifiedMs || 0}_${parsedStudents.length}`;
   const cachedTriage = await loadTriageFromIdb(currentCrsCacheKey);
   triageById = cachedTriage || {};
+  updateProcessAllBtn();
   applyFilters(false);
 }
 
@@ -429,45 +430,100 @@ function handleFilePicked(file) {
   reader.readAsText(file, "ISO-8859-1");
 }
 
-let isScanningStream = false;
-function stopStreamScan() {
-  triageRunToken++;
-  isScanningStream = false;
-  applyFilters(true);
+let fecWorker = null;
+let isWorkerRunning = false;
+
+function updateProcessAllBtn(progressText) {
+  const btn = document.getElementById("processAllBtn");
+  if (!btn) return;
+  if (!parsedStudents.length) {
+    btn.disabled = true;
+    btn.textContent = "⚡ Process All Students";
+    return;
+  }
+  btn.disabled = false;
+  if (isWorkerRunning) {
+    btn.textContent = progressText || "⏳ Processing… (Click to Stop)";
+    return;
+  }
+  const doneCount = parsedStudents.filter((s) => Boolean(triageById[s.campusId])).length;
+  const rem = parsedStudents.length - doneCount;
+  if (rem === 0) {
+    btn.textContent = `✓ All ${parsedStudents.length} Processed (Re-run)`;
+  } else {
+    btn.textContent = `⚡ Process All (${rem} remaining)`;
+  }
 }
 
-async function scanSelectedStreamCodes() {
-  if (!pyodideReady || isScanningStream) return;
-  isScanningStream = true;
-  const myToken = ++triageRunToken;
-  const streamVal = document.getElementById("streamFilter").value;
-  const targets = parsedStudents.filter((s) => matchesStream(s.program, streamVal) && !triageById[s.campusId]);
-  const total = targets.length;
-  const CHUNK = 10;
-  const chipsEl = document.getElementById("triageChips");
+function ensureFecWorker() {
+  if (fecWorker) return fecWorker;
+  fecWorker = new Worker("./fec-worker.js?v=20261129d");
+  fecWorker.onmessage = async (ev) => {
+    const msg = ev.data || {};
+    if (msg.runId !== triageRunToken) return;
 
-  for (let start = 0; start < total; start += CHUNK) {
-    if (myToken !== triageRunToken) { isScanningStream = false; return; }
-    const slice = targets.slice(start, start + CHUNK);
-    chipsEl.innerHTML =
-      `<span style="font-size:0.8rem; color:#003b5c; font-weight:600;">Scanning stream codes: ${Math.min(start + CHUNK, total)} / ${total}…</span> ` +
-      `<button class="filter-chip" onclick="stopStreamScan()">Pause</button>`;
-    await new Promise((r) => setTimeout(r, 20));
-    if (myToken !== triageRunToken) { isScanningStream = false; return; }
+    if (msg.type === "STATUS") {
+      updateProcessAllBtn(`⏳ ${msg.text}`);
+    } else if (msg.type === "PROGRESS") {
+      triageById = { ...triageById, ...(msg.by_id || {}) };
+      updateProcessAllBtn(`⏳ Processing ${msg.done} / ${msg.total}… (Stop)`);
+      saveTriageToIdb(currentCrsCacheKey, triageById);
+      // Update chip counts & dropdown badges without losing current student position
+      const streamVal = document.getElementById("streamFilter").value;
+      const q = document.getElementById("searchInput").value.trim().toUpperCase();
+      const streamMatches = [];
+      for (let i = 0; i < parsedStudents.length; i++) {
+        const s = parsedStudents[i];
+        if (!matchesStream(s.program, streamVal)) continue;
+        if (q && !s.campusId.includes(q) && !s.name.toUpperCase().includes(q)) continue;
+        streamMatches.push(i);
+      }
+      renderTriageChips(streamMatches);
+      populateDropdownOnly();
+    } else if (msg.type === "DONE") {
+      isWorkerRunning = false;
+      await saveTriageToIdb(currentCrsCacheKey, triageById);
+      updateProcessAllBtn();
+      applyFilters(true);
+    } else if (msg.type === "ERROR") {
+      isWorkerRunning = false;
+      updateProcessAllBtn();
+      showFecError("Background batch worker error: " + msg.message);
+    }
+  };
+  return fecWorker;
+}
 
-    const concatChunk = slice.map((s) => s.rawBlock).join("\n");
-    pyodide.globals.set("_js_cohort_crs", concatChunk);
-    const resJson = await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_cohort_crs, "eoy-exam")`);
-    const res = JSON.parse(resJson);
-    triageById = { ...triageById, ...(res.by_id || {}) };
-    populateDropdownOnly();
+function triggerProcessAll(forceFullIfComplete) {
+  if (!parsedStudents.length) return;
+  if (isWorkerRunning) {
+    // Toggle pause/stop
+    triageRunToken++;
+    if (fecWorker) fecWorker.postMessage({ type: "CANCEL" });
+    isWorkerRunning = false;
+    updateProcessAllBtn();
+    return;
   }
 
-  isScanningStream = false;
-  if (myToken === triageRunToken) {
-    await saveTriageToIdb(currentCrsCacheKey, triageById);
-    applyFilters(true);
+  let targets = parsedStudents.filter((s) => !triageById[s.campusId]);
+  if (targets.length === 0 && forceFullIfComplete) {
+    triageById = {};
+    targets = parsedStudents.slice();
   }
+  if (targets.length === 0) {
+    updateProcessAllBtn();
+    return;
+  }
+
+  isWorkerRunning = true;
+  const runId = ++triageRunToken;
+  updateProcessAllBtn(`⏳ Starting (${targets.length} students)…`);
+  const w = ensureFecWorker();
+  w.postMessage({
+    type: "PROCESS_ALL",
+    runId,
+    students: targets.map((s) => ({ campusId: s.campusId, rawBlock: s.rawBlock }))
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -483,16 +539,16 @@ function matchesStream(prog, filterVal) {
 
 function matchesCodeFilter(cid, codeFilter) {
   if (codeFilter === "ALL") return true;
+  if (codeFilter === "REVIEWED") {
+    return Boolean(convenorDecisions[cid]);
+  }
   const t = triageById[cid];
-  if (!t) return true;
+  if (!t) return false;
   if (codeFilter === "ATTENTION") {
     return ["RENN", "FECR", "FECP", "SUPP"].includes(t.pc) || Boolean(t.aa_course);
   }
   if (codeFilter === "AA") {
     return Boolean(t.aa_course);
-  }
-  if (codeFilter === "REVIEWED") {
-    return Boolean(convenorDecisions[cid]);
   }
   return t.pc === codeFilter;
 }
@@ -502,7 +558,7 @@ function renderTriageChips(streamMatches) {
   if (!parsedStudents.length) return;
 
   let uncached = 0;
-  const counts = { ALL: streamMatches.length, ATTENTION: 0, RENN: 0, FECR: 0, SUPP: 0, FECP: 0, QUAS: 0, QUAL: 0, CONT: 0, AA: 0, REVIEWED: 0 };
+  const counts = { ALL: streamMatches.length, CONT: 0, QUAL: 0, QUAS: 0, SUPP: 0, FECP: 0, FECR: 0, RENN: 0, ATTENTION: 0, AA: 0, REVIEWED: 0 };
   for (const idx of streamMatches) {
     const cid = parsedStudents[idx].campusId;
     const t = triageById[cid];
@@ -513,25 +569,25 @@ function renderTriageChips(streamMatches) {
     if (t.aa_course) counts.AA++;
   }
 
-  const scanBtnHtml = (uncached > 0 && pyodideReady)
-    ? `<button class="filter-chip" style="background:#e0f2fe; border-color:#0284c7; color:#0369a1;" onclick="scanSelectedStreamCodes()">⚡ Compute All Codes in Stream (${uncached} unscanned)</button>`
+  const hintHtml = uncached > 0
+    ? `<span style="font-size:0.76rem; color:#0f766e; font-weight:600; align-self:center; margin-right:0.25rem;">(${uncached} unscanned — click "⚡ Process All" above to populate all counts)</span>`
     : "";
 
   const defs = [
     ["ALL", `All (${counts.ALL})`],
-    ["ATTENTION", `⚠ Needs Review (${counts.ATTENTION})`],
-    ["RENN", `RENN (${counts.RENN})`],
-    ["FECR", `FECR (${counts.FECR})`],
+    ["CONT", `CONT (${counts.CONT})`],
+    ["QUAL", `QUAL (${counts.QUAL})`],
+    ["QUAS", `QUAS (${counts.QUAS})`],
     ["SUPP", `SUPP (${counts.SUPP})`],
     ["FECP", `FECP (${counts.FECP})`],
-    ["QUAS", `QUAS (${counts.QUAS})`],
-    ["QUAL", `QUAL (${counts.QUAL})`],
-    ["CONT", `CONT (${counts.CONT})`],
+    ["FECR", `FECR (${counts.FECR})`],
+    ["RENN", `RENN (${counts.RENN})`],
+    ["ATTENTION", `⚠ Needs Review (${counts.ATTENTION})`],
     ["AA", `AA Eligible (${counts.AA})`],
     ["REVIEWED", `✓ Noted (${counts.REVIEWED})`]
   ];
 
-  chipsEl.innerHTML = scanBtnHtml + defs.map(([key, label]) =>
+  chipsEl.innerHTML = hintHtml + defs.map(([key, label]) =>
     `<button class="filter-chip ${activeCodeFilter === key ? "active" : ""}" onclick="setCodeFilter('${key}')">${escapeHtml(label)}</button>`
   ).join("");
 }
@@ -724,6 +780,7 @@ advise_student.run_browser_audit(
       hons: ""
     };
     populateDropdownOnly();
+    updateProcessAllBtn();
     saveTriageToIdb(currentCrsCacheKey, triageById);
   }
 
