@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FEC Convenor Review — UCT Electrical Engineering (FECCheck)</title>
-  <link rel="stylesheet" href="./styles.css?v=20261129d" />
+  <title>FEC Lifecycle &amp; Convenor Review — UCT Electrical Engineering</title>
+  <link rel="stylesheet" href="./styles.css?v=20261129e" />
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
   <style>
     .sticky-nav {
@@ -19,14 +19,31 @@
       margin-bottom: 1rem;
       box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
     }
+    .lens-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      align-items: center;
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
+      border-radius: 7px;
+      padding: 0.55rem 0.8rem;
+      margin-bottom: 0.65rem;
+    }
+    .lens-desc {
+      font-size: 0.8rem;
+      color: #0c4a6e;
+      flex: 1;
+      min-width: 240px;
+    }
     .nav-btn {
-      padding: 0.52rem 1rem;
-      font-size: 0.92rem;
+      padding: 0.5rem 0.95rem;
+      font-size: 0.9rem;
       font-weight: 700;
     }
     .counter-pill {
       display: inline-block;
-      min-width: 88px;
+      min-width: 86px;
       text-align: center;
       font-weight: 700;
       font-size: 0.9rem;
@@ -52,13 +69,17 @@
       cursor: pointer;
     }
     .filter-chip.active {
-      background: var(--accent);
-      color: #fff;
-      border-color: var(--accent);
+      background: var(--accent) !important;
+      color: #fff !important;
+      border-color: var(--accent) !important;
     }
+    .chip-clear { background: #f0fdf4; border-color: #86efac; color: #166534; }
+    .chip-supp { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+    .chip-review { background: #fff7ed; border-color: #fdba74; color: #9a3412; }
+    .chip-renn { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
     .hero-grid {
       display: grid;
-      grid-template-columns: 1.35fr 1fr;
+      grid-template-columns: 1.3fr 1fr;
       gap: 1rem;
       align-items: stretch;
     }
@@ -80,6 +101,9 @@
       flex-direction: column;
       justify-content: center;
     }
+    .decision-card.renn-border { border-color: #ef4444; background: #fff5f5; }
+    .decision-card.fecr-border { border-color: #f97316; background: #fffaf5; }
+    .decision-card.clear-border { border-color: #22c55e; background: #f0fdf4; }
     .big-pc {
       font-size: 1.65rem;
       font-weight: 800;
@@ -100,13 +124,16 @@
       border-radius: 6px;
       padding: 0.45rem 0.6rem;
     }
+    tr.active-scen-row td {
+      background: #e0f2fe !important;
+    }
   </style>
 </head>
 <body>
   <header class="topbar no-print" style="background:#1e293b;">
     <div>
-      <h1>FEC Convenor Progression Review <span style="font-weight:400; font-size:0.95rem; opacity:0.9;">— UCT Electrical Engineering</span></h1>
-      <div class="sub">Single-Screen End-of-Year Progression Audit • Pending Supp/DE Evaluation • Cohort Triage &amp; Rapid Next/Prev Review</div>
+      <h1>EEE FEC Progression &amp; Curriculum Lifecycle Tool</h1>
+      <div class="sub">All-Season FEC Triage (Cleanup • Mid-Year • EOY Pre-Supp • Post-Supp Final) • What-If Explorer • Formatted Excel Export</div>
     </div>
     <div class="status-pills">
       <a href="./index.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">← All Apps</a>
@@ -117,36 +144,64 @@
   </header>
 
   <main class="container">
-    <!-- CRS Loader Bar -->
+    <!-- CRS Loader & Actions Bar -->
     <section class="card no-print" style="padding:0.75rem 1.1rem;">
       <div class="crs-bar">
         <div class="crs-info" id="crsSummaryText">
-          <strong>Load CRS CSV:</strong> Select <code>CURRENT_ADVISING_CRS.csv</code> (or the latest pre-FEC CRS dump from <code>EE Department/FEC</code>).
-          Shares local browser cache with UNSEAT—student data never leaves your computer.
+          <strong>1. Load CRS CSV:</strong> Select <code>CURRENT_ADVISING_CRS.csv</code> (or any pre-FEC / cleanup CRS dump from <code>EE Department/FEC</code>).
+          Processed &amp; cached 100% locally in your browser (POPIA-safe).
         </div>
         <div class="controls-row">
           <input type="file" id="crsFileInput" accept=".csv,.txt" style="display:none;" onchange="handleFilePicked(this.files[0])" />
           <button class="primary small" onclick="document.getElementById('crsFileInput').click()">Load / Update CRS CSV</button>
           <button class="primary small" id="processAllBtn" style="background:#0f766e;" onclick="triggerProcessAll(true)" disabled>⚡ Process All Students</button>
-          <button class="secondary small" id="exportDecisionsBtn" onclick="exportConvenorDecisionsCsv()" disabled>Export Decisions (.csv)</button>
+          <button class="primary small" id="exportExcelBtn" style="background:#1d4ed8;" onclick="exportExcelWorkbook()" disabled>📊 Export Excel (.xlsx)</button>
         </div>
       </div>
-      <div id="crsWarningBanner" class="banner warn" style="display:none;"></div>
+      <div id="seasonDetectBanner" class="banner info" style="display:none; margin-bottom:0;"></div>
+      <div id="crsWarningBanner" class="banner warn" style="display:none; margin-bottom:0;"></div>
     </section>
 
-    <!-- Sticky Filter + Prev/Next Bar -->
+    <!-- Sticky Activity Selector + Filter + Prev/Next Bar -->
     <section class="sticky-nav no-print">
+      <!-- Top-Level FEC Activity / What-If Selector -->
+      <div class="lens-bar">
+        <label style="font-weight:700; color:#0c4a6e; font-size:0.86rem;">
+          2. FEC Activity / View:
+          <select id="lensSelect" onchange="onLensChanged()" style="font-weight:700; border-color:#0284c7; margin-left:0.3rem;">
+            <optgroup label="Yearly FEC Meetings (Recommended)">
+              <option value="eoy_exam" selected>Nov / Dec — End-of-Year Pre-FEC (Before Jan Supps)</option>
+              <option value="eoy_final">Jan / Feb — Post-Supp Final FEC (After Supps)</option>
+              <option value="cleanup">Feb / Mar &amp; Aug — Curriculum Cleanup (If All Registered Pass)</option>
+              <option value="midyear">June / July — Mid-Year FEC (Sem 1 In, Assume Sem 2 Passes)</option>
+            </optgroup>
+            <optgroup label="Direct What-If Scenario Views">
+              <option value="curr">What-If: Current Graded Marks Only (Curr — blank/supp = 0 cr)</option>
+              <option value="py">What-If: Pass 100% of Registered Courses (PY)</option>
+              <option value="ps2">What-If: Pass All Sem 2 Courses (PS2)</option>
+              <option value="pspremb">What-If: Best Case — Supps &amp; Remaining Pass (PsPremB)</option>
+              <option value="fspremb">What-If: Supps Fail, Remaining Blank Pass (FsPremB)</option>
+              <option value="fsfrem">What-If: Worst Case — All Supps &amp; Blank Fail (FsFrem)</option>
+            </optgroup>
+          </select>
+        </label>
+        <div class="lens-desc" id="lensDescriptionText">
+          Compares current graded marks vs awarded Supps/DEs passing (<code>QUAL</code>, <code>QUAS</code>, <code>CONT</code>, <code>SUPP</code>, <code>FECP</code>, <code>FECR</code>, <code>RENN</code>).
+        </div>
+      </div>
+
+      <!-- Navigation + Stream + Sort Row -->
       <div class="controls-row" style="justify-content:space-between;">
         <div class="controls-row">
           <button class="primary nav-btn" id="prevBtn" onclick="stepStudent(-1)" disabled title="Shortcut: Left Arrow key">← Previous</button>
           <span class="counter-pill" id="posCounter">0 / 0</span>
           <button class="primary nav-btn" id="nextBtn" onclick="stepStudent(1)" disabled title="Shortcut: Right Arrow key">Next →</button>
 
-          <select id="studentSelect" onchange="onDropdownChanged()" disabled style="min-width:310px; max-width:420px; font-weight:600;">
+          <select id="studentSelect" onchange="onDropdownChanged()" disabled style="min-width:300px; max-width:410px; font-weight:600;">
             <option value="">-- Load CRS CSV first --</option>
           </select>
 
-          <input type="text" id="searchInput" placeholder="Search ID or Surname…" oninput="applyFilters(true)" disabled style="min-width:175px;" />
+          <input type="text" id="searchInput" placeholder="Search ID or Surname…" oninput="applyFilters(true)" disabled style="min-width:165px;" />
         </div>
 
         <div class="controls-row">
@@ -167,7 +222,8 @@
           <label style="font-size:0.82rem; font-weight:600;">Sort:
             <select id="sortOrder" onchange="applyFilters(false)" disabled>
               <option value="ALPHA">Surname (A–Z)</option>
-              <option value="RISK">Priority (RENN/FECR/SUPP first)</option>
+              <option value="REVIEW_FIRST">Needs Convenor Review First (RENN/FECR → CONT)</option>
+              <option value="CLEAR_FIRST">Easy / Clear First (CONT/QUAL → RENN)</option>
               <option value="AYOS">Year of Study (4 → 1)</option>
               <option value="GPA_ASC">Lowest GPA First</option>
             </select>
@@ -176,7 +232,7 @@
       </div>
 
       <div class="code-pills" id="triageChips">
-        <span style="font-size:0.78rem; color:#475569;">Load a CRS CSV to compute cohort progression counts…</span>
+        <span style="font-size:0.78rem; color:#475569;">Load a CRS CSV to review students…</span>
       </div>
     </section>
 
@@ -194,20 +250,22 @@
 
         <!-- Convenor Meeting Note & Override Strip -->
         <div style="margin-top:0.8rem; padding-top:0.75rem; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; gap:0.6rem; align-items:center;">
-          <strong style="font-size:0.84rem; color:#1e293b;">Convenor Decision:</strong>
+          <strong style="font-size:0.84rem; color:#1e293b;">Convenor Sign-Off / Override:</strong>
           <select id="convCodeSelect" onchange="saveConvenorDecision()" style="font-weight:700;">
-            <option value="">(Unreviewed — Use FECCheck)</option>
-            <option value="AGREE">✓ Confirmed (Agree with FECCheck)</option>
-            <option value="CONT">Override → CONT</option>
-            <option value="SUPP">Override → SUPP</option>
-            <option value="FECP">Override → FECP</option>
-            <option value="FECR">Override → FECR</option>
-            <option value="RENN">Override → RENN</option>
-            <option value="QUAS">Override → QUAS</option>
-            <option value="QUAL">Override → QUAL</option>
+            <option value="">(Unreviewed — Uses Engine Code in Excel)</option>
+            <option value="AGREE">✓ Reviewed &amp; Confirmed</option>
+            <option value="CONT">Override → CONT (Continue)</option>
+            <option value="FECR">Override → FECR (FEC Concession)</option>
+            <option value="SUPP">Override → SUPP (Pending Supp)</option>
+            <option value="FECP">Override → FECP (FEC Pending)</option>
+            <option value="RENN">Override → RENN (Exclude)</option>
+            <option value="QUAS">Override → QUAS (Qualify Assumed)</option>
+            <option value="QUAL">Override → QUAL (Qualify)</option>
+            <option value="POTA">Override → POTA (Pot. April Grad)</option>
+            <option value="POTS">Override → POTS (Pot. Sept Grad)</option>
           </select>
-          <input type="text" id="convNoteInput" placeholder="Optional pre-FEC / convenor note for this student (auto-saved locally)…" oninput="saveConvenorDecision()" style="flex:1; min-width:260px;" />
-          <button class="secondary small" id="resetSimBtn" onclick="resetWhatIf()" style="display:none;">Reset What-If Overrides</button>
+          <input type="text" id="convNoteInput" placeholder="Convenor note (included in Excel export — auto-saved locally)…" oninput="saveConvenorDecision()" style="flex:1; min-width:250px;" />
+          <button class="secondary small" id="resetSimBtn" onclick="resetWhatIf()" style="display:none;">Reset Course Pass/Fail Test</button>
         </div>
       </section>
 
@@ -221,7 +279,7 @@
           <section class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
               <h2 style="margin:0;" id="currYearHeading">Current Year Courses</h2>
-              <span style="font-size:0.78rem; color:#475569;">Click <em>Sim Pass / Fail</em> to test pending outcomes</span>
+              <span style="font-size:0.78rem; color:#475569;">Click <em>Pass / Fail</em> to test individual mark changes</span>
             </div>
             <div id="currCoursesBox"></div>
           </section>
@@ -232,10 +290,13 @@
           </section>
         </div>
 
-        <!-- Right: 8 Progression Scenarios + Degree Certification (tcert) -->
+        <!-- Right: All Stages & Scenarios + Degree Certification (tcert) -->
         <div>
           <section class="card">
-            <h2>Progression Outcomes Across Supp / Pending Scenarios</h2>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+              <h2 style="margin:0;">All Scenarios &amp; What-If Outcomes</h2>
+              <span style="font-size:0.76rem; color:#475569;">Click any row to switch top View</span>
+            </div>
             <div id="scenariosBox"></div>
           </section>
 
@@ -258,6 +319,6 @@
     </div>
   </main>
 
-  <script src="./fec.js?v=20261129d"></script>
+  <script src="./fec.js?v=20261129e"></script>
 </body>
 </html>

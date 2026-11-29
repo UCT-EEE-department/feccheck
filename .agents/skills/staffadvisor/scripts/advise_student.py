@@ -701,6 +701,102 @@ def evaluate_registration_proposal(
 # Full Student Audit Assembly & Formatting
 # ---------------------------------------------------------------------------
 
+def _assemble_lenses(
+    strec: Dict[str, Any],
+    cpcs: Dict[str, Any],
+    pcres: Dict[str, Any],
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Build all yearly FEC activity lenses and raw What-If lenses from cpcs + pcres:
+      - eoy_exam:  End-of-Year FEC (Nov/Dec — before Jan supps)
+      - eoy_final: Post-Supp Final FEC (Jan/Feb — after supps)
+      - cleanup:   Curriculum Cleanup (Feb/Mar & Aug — assumes all registered courses pass)
+      - midyear:   Mid-Year FEC (June/July — S1 marks in, assumes Sem 2 courses pass)
+      - curr, py, ps2, pspremb, fspremb, fsfrem: Direct scenario lenses
+    """
+    srec_df: pd.DataFrame = strec["srec"]
+    ystats_df: pd.DataFrame = strec["ystats"]
+    cyear = int(ystats_df["yr"].max()) if not ystats_df.empty else 2026
+    reg_cyear = srec_df[srec_df["yt"] == cyear] if not srec_df.empty else srec_df
+
+    pcs_curr = cpcs["pcs_curr"]
+    pcs_py = cpcs["pcs_pY"]
+    pcs_ps2 = cpcs["pcs_pS2"]
+    pcs_pspremb = cpcs["pcs_pspremb"]
+    pcs_fspremb = cpcs["pcs_fspremb"]
+    pcs_fsfrem = cpcs["pcs_fsfrem"]
+    pcsp = pcres["pcsp"]
+
+    # 1. Curriculum Cleanup (post-registration check using PY = pass all registered)
+    has_s2 = bool(reg_cyear["course"].astype(str).str.endswith(("S", "W", "C")).any()) if not reg_cyear.empty else True
+    if pcs_py["pc"] == "QUAL":
+        cl_code = "POTA" if has_s2 else "POTS"
+        h_tag = f" ({pcs_py['hons']})" if pcs_py.get("hons") else ""
+        cl_msg = f"Potential {'April' if has_s2 else 'September'} Qualifier{h_tag} if registered courses pass"
+    elif pcs_py["pc"] == "QUAS":
+        cl_code = "QUAS"
+        cl_msg = f"Qualifies if registered courses + Prac Training pass ({pcs_py['pmess']})"
+    elif pcs_py["pc"] in ("RENN", "FECR"):
+        cl_code = str(pcs_py["pc"])
+        cl_msg = f"REG DANGER: Even passing 100% of {cyear} courses yields {cl_code} ({pcs_py['pmess']})"
+    elif pcs_py["totalcr"] >= pcs_py["rcurcr"] and pcs_py["cmissing"]:
+        cl_code = "FECR"
+        cl_msg = f"Near-grad credits ({pcs_py['totalcr']:.0f} cr) if passed, BUT missing core/elective: {', '.join(pcs_py['cmissing'])}"
+    else:
+        cl_code = "CONT"
+        cl_msg = f"Valid registration ({pcs_py['ccrp']:.0f} cr in {cyear} -> CONT if passed)"
+
+    # 2. Mid-Year FEC (June/July: S1 results in, assume S2 courses pass = PS2 vs PsPremB)
+    if pcs_curr["pc"] == "QUAL":
+        my_code = "QUAL"
+        my_msg = f"Mid-Year Qualifier {pcs_curr['pmess']}".strip()
+    elif pcsp["pc"] == "QUAL":
+        my_code = "QUAS"
+        my_msg = "Mid-Year Sept Qualifier pending S1 Supp/DE or Prac Training"
+    elif pcs_ps2["pc"] == "QUAL":
+        my_code = "POTA"
+        my_msg = "On track for April Graduation if Sem 2 passes"
+    elif pcs_pspremb["pc"] == "QUAL":
+        my_code = "QUAS"
+        my_msg = "On track for April Graduation if S1 Supp/DE + Sem 2 pass"
+    elif pcs_ps2["pc"] == "CONT":
+        my_code = "CONT"
+        my_msg = f"On track if Sem 2 passes ({pcs_ps2['ccrp']:.0f} cr full year)"
+    elif pcs_ps2["pc"] == "RENN" and pcs_pspremb["pc"] == "CONT":
+        my_code = "SUPP"
+        my_msg = f"Needs S1 Supp/DE + Sem 2 to reach CONT ({pcs_ps2['pmess']} vs {pcs_pspremb['pmess']})"
+    elif pcs_ps2["pc"] in ("RENN", "FECR") and pcs_pspremb["pc"] in ("CONT", "FECR") and pcs_ps2["pc"] != pcs_pspremb["pc"]:
+        my_code = "FECP"
+        my_msg = f"Mid-Year Pending S1 Supp/DE: {pcs_ps2['pc']} ({pcs_ps2['pmess']}) vs {pcs_pspremb['pc']}"
+    else:
+        my_code = str(pcs_ps2["pc"])
+        my_msg = f"Mid-Year Risk: even passing all Sem 2 yields {my_code} ({pcs_ps2['pmess']})"
+
+    def _pack(code: str, msg: str, ref_pcs: Dict[str, Any], alt_code: str = "", alt_msg: str = "") -> Dict[str, Any]:
+        return {
+            "pc": str(code),
+            "pmess": str(msg or ""),
+            "ccrp": float(ref_pcs["ccrp"]),
+            "totalcr": float(ref_pcs["totalcr"]),
+            "gpa": round(float(ref_pcs["gpa"]), 2),
+            "alt_pc": str(alt_code),
+            "alt_pmess": str(alt_msg),
+        }
+
+    return {
+        "eoy_exam": _pack(pcres["pc"], pcres["pmess"], pcs_curr, pcsp["pc"], pcsp["pmess"]),
+        "eoy_final": _pack(pcres["eoy_final_code"], pcres["eoy_final_message"], pcs_curr, pcsp["pc"], pcsp["pmess"]),
+        "cleanup": _pack(cl_code, cl_msg, pcs_py, pcs_curr["pc"], pcs_curr["pmess"]),
+        "midyear": _pack(my_code, my_msg, pcs_ps2, pcs_pspremb["pc"], pcs_pspremb["pmess"]),
+        "curr": _pack(pcs_curr["pc"], pcs_curr["pmess"], pcs_curr),
+        "py": _pack(pcs_py["pc"], pcs_py["pmess"], pcs_py),
+        "ps2": _pack(pcs_ps2["pc"], pcs_ps2["pmess"], pcs_ps2),
+        "pspremb": _pack(pcs_pspremb["pc"], pcs_pspremb["pmess"], pcs_pspremb),
+        "fspremb": _pack(pcs_fspremb["pc"], pcs_fspremb["pmess"], pcs_fspremb),
+        "fsfrem": _pack(pcs_fsfrem["pc"], pcs_fsfrem["pmess"], pcs_fsfrem),
+    }
+
+
 def build_audit_dict(
     feco: FECCheck,
     strec: Dict[str, Any],
@@ -964,6 +1060,7 @@ def build_audit_dict(
         "yearly_summary": ystats[["yr", "tt", "preg", "ayosn", "pcode", "TE", "CE", "Term", "Cum", "Wghtd"]].to_dict(orient="records"),
         "current_year_courses": curr_courses,
         "scenarios": scenarios,
+        "lenses": _assemble_lenses(strec, cpcs, pcres),
     }
 
     if include_full_history:
@@ -1944,13 +2041,21 @@ def run_browser_cohort_triage(raw_crs_concat: str, phase: str = "eoy-exam") -> s
     counts: Dict[str, int] = {}
 
     for s in getattr(feco, "stinfo", []):
+        cpcs = feco.gencondprogs(s)
         pcres = feco.genfecdecision(s)
+        lenses = _assemble_lenses(s, cpcs, pcres)
         code = str(pcres["pc"])
         counts[code] = counts.get(code, 0) + 1
         cid = str(s["sinfo"][1]).strip().upper()
         pcs = pcres["pcs"]
         pcsp = pcres["pcsp"]
+        ystats_df = s.get("ystats")
+        ayos_raw = str(ystats_df.iloc[-1]["ayosn"]) if (ystats_df is not None and not ystats_df.empty) else ""
         by_id[cid] = {
+            "name": str(s["sinfo"][0]),
+            "program": str(s["sinfo"][3]).strip().upper(),
+            "aspect": bool(pcs["aspect"]),
+            "ayos_crs": ayos_raw,
             "pc": code,
             "actual_pc": str(pcs["pc"]),
             "pcsp_pc": str(pcsp["pc"]),
@@ -1958,17 +2063,273 @@ def run_browser_cohort_triage(raw_crs_concat: str, phase: str = "eoy-exam") -> s
             "aa_course": str(pcres["aa_course"] or ""),
             "suppdes": list(pcres["suppdes"]),
             "suppdecr": float(pcres["suppdecr"]),
+            "ccyfailed": list(pcs["ccyfailed"]),
+            "cmissing": list(pcs["cmissing"]),
             "est_ayos": int(pcs["est_ayos"]),
             "eedur": int(pcs["eedur"]),
             "nstrikes": int(pcs["nstrikes"]),
+            "lcrp": float(pcs["lcrp"]),
             "totalcr": float(pcs["totalcr"]),
             "rcurcr": int(pcs["rcurcr"]),
             "ccrp": float(pcs["ccrp"]),
             "gpa": round(float(pcs["gpa"]), 2),
+            "np1crpy": float(pcs["np1crpy"]),
+            "np2crpy": float(pcs["np2crpy"]),
             "hons": str(pcs["hons"] or ""),
+            "comments": str(pcs.get("comments", "")),
+            "lenses": lenses,
         }
 
     return json.dumps(_clean_for_json({"by_id": by_id, "counts": counts}))
+
+
+def generate_fec_excel_base64(payload_json: str) -> str:
+    """
+    Generate a formatted, multi-sheet .xlsx Excel workbook (base64-encoded) ready for
+    immediate download in the browser:
+      1. `FEC_Decisions` — Active FEC Activity / Lens view with AutoFilter, frozen panes,
+         colour-coded progression badges, numeric credits/GPA, and Convenor overrides/notes.
+      2. `All_Stages_&_Scenarios` — Side-by-side matrix of every yearly FEC stage and
+         What-If scenario (`Cleanup`, `MidYear`, `EOY_PreSupp`, `EOY_Final`, `Curr`, `PY`, `PS2`, `PsPremB`, `FsPremB`, `FsFrem`).
+      3. `Legend_&_2026_Rules` — Plain-English guide to codes, columns, and 2026 EBE Handbook FB8.10 thresholds.
+    """
+    import base64
+    import openpyxl
+    from openpyxl.comments import Comment as OxComment
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter as ox_col_letter
+
+    payload = json.loads(payload_json)
+    rows_in: List[Dict[str, Any]] = payload.get("rows", [])
+    lens_key: str = payload.get("lens_key", "eoy_exam")
+    lens_label: str = payload.get("lens_label", lens_key)
+
+    wb = openpyxl.Workbook()
+
+    # Palette
+    header_fill = PatternFill("solid", fgColor="003B5C")
+    header_font = Font(bold=True, color="FFFFFF", size=10)
+    bold_font = Font(bold=True, size=10)
+    fills = {
+        "CONT": PatternFill("solid", fgColor="DCFCE7"),
+        "POTA": PatternFill("solid", fgColor="DCFCE7"),
+        "POTS": PatternFill("solid", fgColor="DCFCE7"),
+        "QUAL": PatternFill("solid", fgColor="DBEAFE"),
+        "QUAS": PatternFill("solid", fgColor="FEF3C7"),
+        "SUPP": PatternFill("solid", fgColor="FEF3C7"),
+        "FECP": PatternFill("solid", fgColor="FEF3C7"),
+        "FECR": PatternFill("solid", fgColor="FFEDD5"),
+        "RENN": PatternFill("solid", fgColor="FEE2E2"),
+    }
+
+    def _action_bucket(code: str) -> str:
+        if code in ("CONT", "QUAL", "POTA", "POTS"):
+            return "1. Auto-Clear"
+        if code in ("SUPP", "QUAS"):
+            return "2. Pending Supps / Prac"
+        if code == "RENN":
+            return "4. MANDATORY REVIEW (RENN)"
+        return "3. Convenor Review (FECR/FECP)"
+
+    # ------------------------------------------------------------------
+    # Sheet 1: FEC_Decisions (Active Lens)
+    # ------------------------------------------------------------------
+    ws1 = wb.active
+    ws1.title = "FEC_Decisions"
+
+    headers1 = [
+        ("Campus_ID", "Student UCT Campus ID"),
+        ("Student_Name", "Surname, First Name"),
+        ("Prog", "Academic Programme (EB009, EB011, EB022, EB809, EB811, EB822)"),
+        ("ASPECT", "Yes if ever registered in 5-year ASPECT programme"),
+        ("AYOS_CRS", "Academic Year of Study recorded on CRS"),
+        ("Est_Yr", "Estimated year of study based on remaining credits"),
+        ("EEE_Yrs", "Years registered in EEE (eedur)"),
+        ("Prior_Strikes", "Count of prior FECR / RACC / RENN progression defaults"),
+        ("Active_Lens", "Selected FEC Activity / What-If lens"),
+        ("FECCheck_Code", f"Engine code under '{lens_label}'"),
+        ("Convenor_Review", "Convenor confirmation or override entered in web app"),
+        ("Final_Code", "Effective progression code (Convenor override if set, else FECCheck_Code)"),
+        ("Review_Bucket", "Triage group for sorting/filtering in Excel"),
+        ("Reason_Trigger", "Rule trigger / explanation under the active lens"),
+        ("Lens_Yr_Cr", "Credits counted for current year under the active lens"),
+        ("Actual_Yr_Cr", "Credits already passed in current year (Curr)"),
+        ("Prior_Yr_Cr", "Credits passed in previous year"),
+        ("Total_EEE_Cr", "Cumulative EEE credits under active lens"),
+        ("Req_Deg_Cr", "Required degree credits (560 if entered >=2025, else 576)"),
+        ("FEC_GPA", "Cumulative / Weighted GPA (%)"),
+        ("Pending_Supps_DE", "Courses with pending S / FS / DE / OS / OSS in current year"),
+        ("Failed_This_Yr", "Courses failed (F / UF) in current year"),
+        ("AA_Course", "Additional Assessment candidate course (single failed exam blocking graduation)"),
+        ("Missing_Reqs", "Unsatisfied Core / Elective requirements (Curr)"),
+        ("N+1_Cr_Per_Yr", "Credits/year needed to finish within N+1 years"),
+        ("N+2_Cr_Per_Yr", "Credits/year needed to finish within N+2 years"),
+        ("Convenor_Note", "Notes recorded by Programme Convenor"),
+        ("Spec_&_Equivs", "Curriculum year spec and matched course equivalencies"),
+    ]
+
+    ws1.append([h[0] for h in headers1])
+    for col_i, (_, desc) in enumerate(headers1, start=1):
+        cell = ws1.cell(row=1, column=col_i)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(vertical="center")
+        cell.comment = OxComment(desc, "FECCheck")
+
+    for r in rows_in:
+        t = r.get("triage") or {}
+        lenses = t.get("lenses") or {}
+        ln = lenses.get(lens_key) or {
+            "pc": t.get("pc", ""),
+            "pmess": t.get("pmess", ""),
+            "ccrp": t.get("ccrp", ""),
+            "totalcr": t.get("totalcr", ""),
+        }
+        fec_c = str(ln.get("pc", ""))
+        conv_c = str(r.get("decision", ""))
+        final_c = conv_c if (conv_c and conv_c != "AGREE") else fec_c
+        np1 = t.get("np1crpy")
+        np2 = t.get("np2crpy")
+
+        row_vals = [
+            r.get("campusId", ""),
+            r.get("name", ""),
+            r.get("program", ""),
+            "Yes" if t.get("aspect") else "No",
+            t.get("ayos_crs", ""),
+            t.get("est_ayos", ""),
+            t.get("eedur", ""),
+            t.get("nstrikes", ""),
+            lens_label,
+            fec_c,
+            conv_c or "Unreviewed",
+            final_c,
+            _action_bucket(final_c) if final_c else "",
+            ln.get("pmess", ""),
+            ln.get("ccrp", ""),
+            t.get("ccrp", ""),
+            t.get("lcrp", ""),
+            ln.get("totalcr", ""),
+            t.get("rcurcr", ""),
+            t.get("gpa", ""),
+            ", ".join(t.get("suppdes") or []),
+            ", ".join(t.get("ccyfailed") or []),
+            t.get("aa_course", ""),
+            ", ".join(t.get("cmissing") or []),
+            ("Past N+1" if (isinstance(np1, (int, float)) and np1 >= 9000) else np1),
+            ("Past N+2" if (isinstance(np2, (int, float)) and np2 >= 9000) else np2),
+            r.get("note", ""),
+            t.get("comments", ""),
+        ]
+        ws1.append(row_vals)
+        cur_r = ws1.max_row
+        for c_idx, code_val in ((10, fec_c), (12, final_c)):
+            c_cell = ws1.cell(row=cur_r, column=c_idx)
+            c_cell.font = bold_font
+            if code_val in fills:
+                c_cell.fill = fills[code_val]
+
+    ws1.freeze_panes = "D2"
+    ws1.auto_filter.ref = ws1.dimensions
+
+    # ------------------------------------------------------------------
+    # Sheet 2: All_Stages_&_Scenarios
+    # ------------------------------------------------------------------
+    ws2 = wb.create_sheet("All_Stages_&_Scenarios")
+    headers2 = [
+        "Campus_ID", "Student_Name", "Prog", "EEE_Yrs", "Strikes", "GPA",
+        "Cleanup_PY_Code", "Cleanup_PY_Note",
+        "MidYear_PS2_Code", "MidYear_PS2_Note",
+        "EOY_PreSupp_Code", "EOY_PreSupp_Note",
+        "EOY_Final_Code", "EOY_Final_Note",
+        "Curr_Actual", "PY_PassAll", "PS2_PassSem2", "PsPremB_Best", "FsPremB_SuppsFail", "FsFrem_Worst",
+        "AA_Course", "Pending_Supps", "Convenor_Override", "Convenor_Note"
+    ]
+    ws2.append(headers2)
+    for col_i in range(1, len(headers2) + 1):
+        c_cell = ws2.cell(row=1, column=col_i)
+        c_cell.fill = header_fill
+        c_cell.font = header_font
+
+    for r in rows_in:
+        t = r.get("triage") or {}
+        ln = t.get("lenses") or {}
+        ws2.append([
+            r.get("campusId", ""),
+            r.get("name", ""),
+            r.get("program", ""),
+            t.get("eedur", ""),
+            t.get("nstrikes", ""),
+            t.get("gpa", ""),
+            ln.get("cleanup", {}).get("pc", ""),
+            ln.get("cleanup", {}).get("pmess", ""),
+            ln.get("midyear", {}).get("pc", ""),
+            ln.get("midyear", {}).get("pmess", ""),
+            ln.get("eoy_exam", {}).get("pc", ""),
+            ln.get("eoy_exam", {}).get("pmess", ""),
+            ln.get("eoy_final", {}).get("pc", ""),
+            ln.get("eoy_final", {}).get("pmess", ""),
+            ln.get("curr", {}).get("pc", ""),
+            ln.get("py", {}).get("pc", ""),
+            ln.get("ps2", {}).get("pc", ""),
+            ln.get("pspremb", {}).get("pc", ""),
+            ln.get("fspremb", {}).get("pc", ""),
+            ln.get("fsfrem", {}).get("pc", ""),
+            t.get("aa_course", ""),
+            ", ".join(t.get("suppdes") or []),
+            r.get("decision", ""),
+            r.get("note", ""),
+        ])
+        cur_r = ws2.max_row
+        for c_idx in (7, 9, 11, 13, 15, 16, 17, 18, 19, 20):
+            val = str(ws2.cell(row=cur_r, column=c_idx).value or "")
+            if val in fills:
+                ws2.cell(row=cur_r, column=c_idx).fill = fills[val]
+
+    ws2.freeze_panes = "D2"
+    ws2.auto_filter.ref = ws2.dimensions
+
+    # ------------------------------------------------------------------
+    # Sheet 3: Legend_&_2026_Rules
+    # ------------------------------------------------------------------
+    ws3 = wb.create_sheet("Legend_&_2026_Rules")
+    legend_rows = [
+        ["UCT EEE Progression & FEC Workbook — Guide & 2026 EBE Handbook Rules"],
+        [""],
+        ["YEARLY FEC ACTIVITIES (TOP-LEVEL MODES)"],
+        ["1. End-of-Year Pre-FEC (Nov/Dec)", "After Sem 2 exams, before Jan supps. Compares Actual (Curr) vs Awarded Supps/DEs Passed (pcsp) -> QUAL, QUAS, CONT, SUPP, FECP, FECR, RENN, AA."],
+        ["2. Post-Supp Final FEC (Jan/Feb)", "After Jan supps/DEs are resolved. Definitive QUAL, CONT, FECR, RENN (flags FECP if any OS/DE mark is still missing)."],
+        ["3. Curriculum Cleanup (Feb/Mar & Aug)", "Post-registration check assuming all registered courses pass (PY). Flags POTA (April grad), POTS (Sept grad), or REG DANGER (will still FECR/RENN even if 100% passed)."],
+        ["4. Mid-Year FEC (June/July)", "After Sem 1 exams, assuming blank Sem 2 courses pass (PS2 vs PsPremB). Flags mid-year QUAL/QUAS, CONT on-track, or early Mid-Year FECR/RENN risk."],
+        [""],
+        ["PROGRESSION CODES"],
+        ["CONT", "Continue in good standing (Auto-Clear)"],
+        ["QUAL", "Qualified to graduate (FCH: GPA>=75 & EEE4022>=75 in <=N yrs; HONS: GPA>=65 & EEE4022>=60 in <=N yrs)"],
+        ["QUAS", "Qualify Assumed (pending Supp/DE exam or 0-credit Practical Training EEE1000X/EEE3000X)"],
+        ["POTA / POTS", "Potential April / September Qualifier (if currently registered courses are passed)"],
+        ["SUPP", "Requires passing awarded Supplementary/DE exam(s) to reach CONT (otherwise RENN)"],
+        ["FECP", "FEC Pending: outcome changes between FECR/CONT or RENN/FECR depending on pending Supp/DE/OS"],
+        ["FECR", "FEC Review / Senate Concession (1st progression default: nstrikes == 0) — Convenor review required"],
+        ["RENN", "Refuse Readmission trigger (prior strike nstrikes >= 1, or 1st-yr < 66 / ASPECT < 48) — MANDATORY Convenor verification"],
+        [""],
+        ["2026 EBE HANDBOOK RULE FB8.10 THRESHOLDS"],
+        ["4-Year Standard (EB009, EB011, EB022)", "1st-Yr Entering: >=96 CONT, 66-95 FECR, <66 RENN | Transferee Yr 1: >=96 CONT | Returning: >=112 CONT (560cr) or >=116 CONT (576cr)"],
+        ["5-Year ASPECT (EB809, EB811, EB822)", "1st-Yr Entering: >=60 CONT, 48-59 FECR, <48 RENN | Transferee Yr 1: >=60 CONT | Returning: >=92 CONT (560cr) or >=96 CONT (576cr)"],
+    ]
+    for lr in legend_rows:
+        ws3.append(lr)
+    ws3.cell(row=1, column=1).font = Font(bold=True, size=12, color="003B5C")
+
+    # Auto-width columns across all sheets
+    for ws in (ws1, ws2, ws3):
+        for col in ws.columns:
+            col_letter = ox_col_letter(col[0].column)
+            max_len = max((len(str(c.value or "")) for c in col[:200]), default=10)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 3, 10), 46)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 if __name__ == "__main__":

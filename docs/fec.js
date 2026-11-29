@@ -1,32 +1,85 @@
-/* UCT EEE Programme Convenor Pre-FEC Review App (Pyodide + Shared IndexedDB) */
+/* UCT EEE All-Season FEC Progression & Curriculum Lifecycle App (Pyodide + Worker + .xlsx) */
 
 const EEE_PROGS = new Set(["EB009", "EB809", "EB011", "EB811", "EB022", "EB822"]);
 const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
-const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v1";
+const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
+const CACHE_SCHEMA_VER = "v2";
 
-const RISK_RANK = {
+const LENS_INFO = {
+  eoy_exam: {
+    title: "End-of-Year Pre-FEC (Before Jan Supps)",
+    desc: "Nov/Dec FEC: Compares current marks vs awarded Supps/DEs passing. Easy CONT/QUAL clear immediately; SUPP/QUAS wait on Jan exams; RENN/FECR require Convenor review."
+  },
+  eoy_final: {
+    title: "Post-Supp Final FEC (After Supps)",
+    desc: "Jan/Feb FEC: Final standing after supplementary/deferred marks are entered. Flags FECP only if a mark (OS/DE) is still unresolved."
+  },
+  cleanup: {
+    title: "Curriculum Cleanup (Post-Registration)",
+    desc: "Feb/Mar & Aug Check: Assumes 100% of registered courses pass (PY). Flags Potential April/Sept Qualifiers (POTA/POTS), missing graduation cores, or under-registered students who will STILL exclude (RENN/FECR)."
+  },
+  midyear: {
+    title: "Mid-Year FEC (After Sem 1 Exams)",
+    desc: "June/July FEC: Uses actual Sem 1 marks and assumes ungraded Sem 2 courses pass (PS2 vs PsPremB). Separates on-track CONT students from mid-year qualifiers and severe Sem 1 failures."
+  },
+  curr: {
+    title: "What-If: Current Graded Marks Only (Curr)",
+    desc: "Strict snapshot of already-graded courses only — all blank in-progress and pending Supp/DE courses count as 0 credits."
+  },
+  py: {
+    title: "What-If: Pass All Registered Courses (PY)",
+    desc: "Simulates passing every course registered in the current year (PA)."
+  },
+  ps2: {
+    title: "What-If: Pass All Sem 2 Courses (PS2)",
+    desc: "Keeps Sem 1 marks as-is and simulates passing all Sem 2 ('S' and 'C') courses."
+  },
+  pspremb: {
+    title: "What-If: Best Case — Supps & Remaining Pass (PsPremB)",
+    desc: "Simulates awarded Supps passing at 50% plus all remaining blank/OS/DE courses passing."
+  },
+  fspremb: {
+    title: "What-If: Supps Fail, Remaining Blank Pass (FsPremB)",
+    desc: "Simulates all awarded Supps/DEs failing (UF) while blank in-progress courses pass."
+  },
+  fsfrem: {
+    title: "What-If: Worst Case — All Pending & Blank Fail (FsFrem)",
+    desc: "Simulates failing every pending Supp/DE/OS and every blank in-progress course."
+  }
+};
+
+const REVIEW_PRIORITY = {
   RENN: 1,
   FECR: 2,
   FECP: 3,
   SUPP: 4,
   QUAS: 5,
-  QUAL: 6,
-  CONT: 7
+  POTS: 6,
+  POTA: 7,
+  QUAL: 8,
+  CONT: 9
 };
 
 let pyodideReady = false;
 let pyodide = null;
-let parsedStudents = []; // EEE students extracted from CRS
+let openpyxlLoaded = false;
+
+let parsedStudents = [];
 let courseTitlesMap = {};
-let triageById = {};     // { [campusId]: { pc, actual_pc, pcsp_pc, pmess, aa_course, suppdes, ... } }
+let triageById = {};
+let currentCrsCacheKey = "";
+let triageRunToken = 0;
+
+let activeLens = "eoy_exam";
 let activeCodeFilter = "ALL";
-let filteredIndices = []; // indices into parsedStudents
-let currentPos = -1;      // index into filteredIndices
+let filteredIndices = [];
+let currentPos = -1;
+let lastRenderedAudit = null;
 
 let passOverrides = new Set();
 let failOverrides = new Set();
-let convenorDecisions = {}; // { [campusId]: { decision, note, updatedAt } }
+let convenorDecisions = {};
 
 function escapeHtml(s) {
   return String(s ?? "")
@@ -43,6 +96,22 @@ function pcBadgeClass(pc) {
   return "red";
 }
 
+function actionFraming(pc) {
+  if (pc === "CONT" || pc === "POTA" || pc === "POTS") {
+    return { label: "✓ AUTO-CLEAR — Meets Progression Rule", cardCls: "clear-border", chipCls: "green" };
+  }
+  if (pc === "QUAL") {
+    return { label: "✓ AUTO-CLEAR — Qualifies to Graduate", cardCls: "clear-border", chipCls: "blue" };
+  }
+  if (pc === "SUPP" || pc === "QUAS") {
+    return { label: "⏳ CONDITIONAL — Awaiting Pending Supp / DE / Prac", cardCls: "", chipCls: "amber" };
+  }
+  if (pc === "RENN") {
+    return { label: "🔴 MANDATORY CONVENOR REVIEW — Exclusion Triggered", cardCls: "renn-border", chipCls: "red" };
+  }
+  return { label: "🟠 CONVENOR REVIEW — Concession / Borderline", cardCls: "fecr-border", chipCls: "amber" };
+}
+
 async function fetchWithFallback(paths) {
   for (const p of paths) {
     try {
@@ -53,8 +122,18 @@ async function fetchWithFallback(paths) {
   throw new Error("Could not fetch asset from: " + paths.join(", "));
 }
 
+function loadScriptDynamic(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Failed to load " + src));
+    document.head.appendChild(s);
+  });
+}
+
 // ---------------------------------------------------------------------------
-// Shared IndexedDB CRS Cache + LocalStorage Convenor Decisions
+// IndexedDB CRS & Multi-Lens Triage Cache + LocalStorage Convenor Notes
 // ---------------------------------------------------------------------------
 function openCrsDb() {
   return new Promise((resolve, reject) => {
@@ -72,11 +151,11 @@ function openCrsDb() {
 async function saveCrsToIdb(meta) {
   try {
     const db = await openCrsDb();
-    await new Promise((res, rej) => {
+    await new Promise((res) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put(meta, "latest");
       tx.oncomplete = () => res();
-      tx.onerror = () => rej(tx.error);
+      tx.onerror = () => res();
     });
   } catch (_) {}
 }
@@ -84,124 +163,15 @@ async function saveCrsToIdb(meta) {
 async function loadCrsFromIdb() {
   try {
     const db = await openCrsDb();
-    return await new Promise((res, rej) => {
+    return await new Promise((res) => {
       const tx = db.transaction(STORE_NAME, "readonly");
       const req = tx.objectStore(STORE_NAME).get("latest");
       req.onsuccess = () => res(req.result || null);
-      req.onerror = () => rej(req.error);
+      req.onerror = () => res(null);
     });
   } catch (_) {
     return null;
   }
-}
-
-function loadConvenorDecisions() {
-  try {
-    const raw = localStorage.getItem(DECISIONS_KEY);
-    if (raw) convenorDecisions = JSON.parse(raw) || {};
-  } catch (_) {
-    convenorDecisions = {};
-  }
-  updateExportBtnVisibility();
-}
-
-function saveConvenorDecision() {
-  if (currentPos < 0 || currentPos >= filteredIndices.length) return;
-  const st = parsedStudents[filteredIndices[currentPos]];
-  const dec = document.getElementById("convCodeSelect").value;
-  const note = document.getElementById("convNoteInput").value;
-  if (!dec && !note.trim()) {
-    delete convenorDecisions[st.campusId];
-  } else {
-    convenorDecisions[st.campusId] = {
-      name: st.name,
-      program: st.program,
-      feccheck_pc: triageById[st.campusId]?.pc || "",
-      decision: dec,
-      note: note.trim(),
-      updatedAt: new Date().toISOString()
-    };
-  }
-  try {
-    localStorage.setItem(DECISIONS_KEY, JSON.stringify(convenorDecisions));
-  } catch (_) {}
-  updateExportBtnVisibility();
-  populateDropdownOnly();
-}
-
-function updateExportBtnVisibility() {
-  const btn = document.getElementById("exportDecisionsBtn");
-  if (!btn) return;
-  const hasStudents = parsedStudents.length > 0;
-  btn.disabled = !hasStudents;
-  const notedCount = Object.keys(convenorDecisions).length;
-  btn.textContent = notedCount > 0 ? `Export Decisions .csv (${notedCount} noted)` : "Export Decisions (.csv)";
-}
-
-function exportConvenorDecisionsCsv() {
-  const indicesToExport = filteredIndices.length > 0
-    ? filteredIndices
-    : parsedStudents.map((_, idx) => idx);
-
-  const rows = [[
-    "Campus_ID", "Name", "Program", "FECCheck_Code", "Worst_Case_Now",
-    "If_Supps_Pass", "Convenor_Review", "Final_Code", "Pending_Supps",
-    "AA_Course", "Total_Cr", "Year_Cr", "GPA", "Note"
-  ]];
-
-  for (const idx of indicesToExport) {
-    const s = parsedStudents[idx];
-    const t = triageById[s.campusId] || {};
-    const d = convenorDecisions[s.campusId] || {};
-    const fecCode = t.pc || "";
-    const convChoice = d.decision || "";
-    const finalCode = (convChoice && convChoice !== "AGREE") ? convChoice : fecCode;
-    rows.push([
-      s.campusId,
-      s.name,
-      s.program,
-      fecCode,
-      t.actual_pc || "",
-      t.pcsp_pc || "",
-      convChoice || "Unreviewed",
-      finalCode,
-      (t.suppdes || []).join(" "),
-      t.aa_course || "",
-      t.totalcr ?? "",
-      t.ccrp ?? "",
-      t.gpa ?? "",
-      d.note || ""
-    ]);
-  }
-
-  const streamTag = document.getElementById("streamFilter")?.value || "ALL";
-  const csvContent = rows.map((r) =>
-    r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")
-  ).join("\n");
-
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `EEE_FEC_Decisions_${streamTag}_${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-// ---------------------------------------------------------------------------
-// Boot Pyodide + feccheck Modules
-// ---------------------------------------------------------------------------
-let currentCrsCacheKey = "";
-let triageRunToken = 0;
-
-function loadScriptDynamic(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Failed to load " + src));
-    document.head.appendChild(s);
-  });
 }
 
 async function saveTriageToIdb(cacheKey, byIdObj) {
@@ -210,7 +180,7 @@ async function saveTriageToIdb(cacheKey, byIdObj) {
     const db = await openCrsDb();
     await new Promise((res) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).put(byIdObj, "triage_" + cacheKey);
+      tx.objectStore(STORE_NAME).put(byIdObj, `triage_${CACHE_SCHEMA_VER}_${cacheKey}`);
       tx.oncomplete = () => res();
       tx.onerror = () => res();
     });
@@ -223,7 +193,7 @@ async function loadTriageFromIdb(cacheKey) {
     const db = await openCrsDb();
     return await new Promise((res) => {
       const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get("triage_" + cacheKey);
+      const req = tx.objectStore(STORE_NAME).get(`triage_${CACHE_SCHEMA_VER}_${cacheKey}`);
       req.onsuccess = () => res(req.result || null);
       req.onerror = () => res(null);
     });
@@ -232,6 +202,141 @@ async function loadTriageFromIdb(cacheKey) {
   }
 }
 
+function decisionSlotKey(cid) {
+  return `${activeLens}::${cid}`;
+}
+
+function loadConvenorDecisions() {
+  try {
+    const raw = localStorage.getItem(DECISIONS_KEY);
+    if (raw) convenorDecisions = JSON.parse(raw) || {};
+  } catch (_) {
+    convenorDecisions = {};
+  }
+  updateExportBtnLabel();
+}
+
+function saveConvenorDecision() {
+  if (currentPos < 0 || currentPos >= filteredIndices.length) return;
+  const st = parsedStudents[filteredIndices[currentPos]];
+  const dec = document.getElementById("convCodeSelect").value;
+  const note = document.getElementById("convNoteInput").value;
+  const k = decisionSlotKey(st.campusId);
+
+  if (!dec && !note.trim()) {
+    delete convenorDecisions[k];
+  } else {
+    convenorDecisions[k] = {
+      decision: dec,
+      note: note.trim(),
+      updatedAt: new Date().toISOString()
+    };
+  }
+  try {
+    localStorage.setItem(DECISIONS_KEY, JSON.stringify(convenorDecisions));
+  } catch (_) {}
+  updateExportBtnLabel();
+  populateDropdownOnly();
+}
+
+function getStudentConvenorEntry(cid) {
+  return convenorDecisions[decisionSlotKey(cid)] || { decision: "", note: "" };
+}
+
+function updateExportBtnLabel() {
+  const btn = document.getElementById("exportExcelBtn");
+  if (!btn) return;
+  btn.disabled = parsedStudents.length === 0 || !pyodideReady;
+}
+
+// ---------------------------------------------------------------------------
+// Formatted Multi-Sheet .xlsx Excel Export
+// ---------------------------------------------------------------------------
+async function exportExcelWorkbook() {
+  if (!pyodideReady || !parsedStudents.length) return;
+  const btn = document.getElementById("exportExcelBtn");
+  const origLabel = btn.textContent;
+  try {
+    const indicesToExport = filteredIndices.length > 0
+      ? filteredIndices.slice()
+      : parsedStudents.map((_, idx) => idx);
+
+    // Ensure every student in the exported slice has full triage data computed
+    const missing = indicesToExport
+      .map((i) => parsedStudents[i])
+      .filter((s) => !triageById[s.campusId] || !triageById[s.campusId].lenses);
+
+    if (missing.length > 0) {
+      const CHUNK = 25;
+      for (let start = 0; start < missing.length; start += CHUNK) {
+        btn.textContent = `⏳ Preparing Excel (${Math.min(start + CHUNK, missing.length)}/${missing.length})…`;
+        await new Promise((r) => setTimeout(r, 15));
+        const slice = missing.slice(start, start + CHUNK);
+        pyodide.globals.set("_js_exp_crs", slice.map((s) => s.rawBlock).join("\n"));
+        const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_exp_crs, "eoy-exam")`));
+        triageById = { ...triageById, ...(res.by_id || {}) };
+      }
+      await saveTriageToIdb(currentCrsCacheKey, triageById);
+      updateProcessAllBtn();
+      applyFilters(true);
+    }
+
+    if (!openpyxlLoaded) {
+      btn.textContent = "⏳ Loading Excel writer…";
+      await pyodide.loadPackage(["openpyxl"]);
+      openpyxlLoaded = true;
+    }
+
+    btn.textContent = "⏳ Building .xlsx…";
+    await new Promise((r) => setTimeout(r, 15));
+
+    const rowsPayload = indicesToExport.map((idx) => {
+      const s = parsedStudents[idx];
+      const conv = getStudentConvenorEntry(s.campusId);
+      return {
+        campusId: s.campusId,
+        name: s.name,
+        program: s.program,
+        decision: conv.decision || "",
+        note: conv.note || "",
+        triage: triageById[s.campusId] || {}
+      };
+    });
+
+    const streamTag = document.getElementById("streamFilter")?.value || "ALL";
+    const lensMeta = LENS_INFO[activeLens] || { title: activeLens };
+
+    pyodide.globals.set("_js_xlsx_payload", JSON.stringify({
+      lens_key: activeLens,
+      lens_label: lensMeta.title,
+      rows: rowsPayload
+    }));
+
+    const b64 = await pyodide.runPythonAsync(`advise_student.generate_fec_excel_base64(_js_xlsx_payload)`);
+    const binStr = atob(b64);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+
+    const blob = new Blob([bytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `EEE_FEC_${activeLens}_${streamTag}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error(err);
+    showFecError("Excel export failed: " + err.message);
+  } finally {
+    btn.textContent = origLabel;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Boot Pyodide + feccheck Modules
+// ---------------------------------------------------------------------------
 async function initFecEngine() {
   const pill = document.getElementById("engineStatus");
   try {
@@ -248,7 +353,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261129d";
+    const v = "?v=20261129e";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -277,8 +382,8 @@ import advise_student
     pyodideReady = true;
     pill.textContent = "FECCheck Ready ✓";
     pill.className = "pill ok";
+    updateExportBtnLabel();
 
-    // Render currently selected student IMMEDIATELY (~80ms) with zero cohort blocking!
     if (currentPos >= 0 && currentPos < filteredIndices.length) {
       await runCurrentStudentAudit();
     }
@@ -299,7 +404,7 @@ function showFecError(msg) {
 }
 
 // ---------------------------------------------------------------------------
-// Parse CRS CSV & Run Batch Cohort Triage
+// Parse CRS CSV, Auto-Detect Academic Season & Manage Background Worker
 // ---------------------------------------------------------------------------
 function parseCsvRow(line) {
   const out = [];
@@ -328,6 +433,8 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   const cidRe = /^[A-Z]{6}[0-9]{3}$/;
   const courseRe = /^[A-Z]{3}[0-9]{4}[A-Z]$/;
 
+  let s1Total = 0, s1Blank = 0, s2Total = 0, s2Blank = 0, suppTokens = 0;
+
   for (const rawLine of lines) {
     if (!rawLine.trim()) continue;
     const cleaned = rawLine.replace(/""(.*?)""/g, '"$1"').trim().replace(/;+$/, "").replace(/^"+|"+$/g, "");
@@ -343,19 +450,37 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
         name: `${(row[0] || "").trim()}, ${(row[1] || "").trim()}`,
         campusId: (row[2] || "").trim().toUpperCase(),
         program: (row[4] || "").trim().toUpperCase(),
+        curYr: 0,
+        latestYr: 0,
+        yrStats: {},
         lines: [rawLine],
         hasFooter: false
       };
     } else if (current) {
       current.lines.push(rawLine);
-      if (/^[0-9]{4}$/.test((row[0] || "").trim()) && row[2]) {
-        current.program = row[2].trim().toUpperCase();
+      if (/^[0-9]{4}$/.test((row[0] || "").trim())) {
+        current.curYr = Number(row[0].trim());
+        current.latestYr = Math.max(current.latestYr, current.curYr);
+        if (row[2]) current.program = row[2].trim().toUpperCase();
       }
-      for (let k = 0; k + 5 < row.length; k += 8) {
-        const ccode = (row[k] || "").trim();
-        const cname = (row[k + 2] || "").trim();
-        if (courseRe.test(ccode) && cname && !titles[ccode]) {
-          titles[ccode] = cname;
+      for (const base of [1, 8]) {
+        if (row.length <= base + 5) continue;
+        const rawCode = (row[base] || "").trim().slice(0, 8);
+        if (!courseRe.test(rawCode)) continue;
+        const cperc = (row[base + 1] || "").trim();
+        const csym = (row[base + 2] || "").trim();
+        const cname = (row[base + 5] || "").trim();
+        if (cname && !titles[rawCode]) titles[rawCode] = cname;
+        if (current.curYr >= 2024) {
+          if (!current.yrStats[current.curYr]) {
+            current.yrStats[current.curYr] = { s1T: 0, s1B: 0, s2T: 0, s2B: 0, supps: 0 };
+          }
+          const st = current.yrStats[current.curYr];
+          const suff = rawCode[7];
+          const isBlank = cperc === "" && csym === "";
+          if (suff === "F") { st.s1T++; if (isBlank) st.s1B++; }
+          if (suff === "S" || suff === "C") { st.s2T++; if (isBlank) st.s2B++; }
+          if (csym === "FS" || cperc === "DE" || cperc === "OS" || cperc === "OSS") st.supps++;
         }
       }
       if (rawLine.includes("Passed:")) {
@@ -371,8 +496,19 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   }
 
   courseTitlesMap = { ...courseTitlesMap, ...titles };
-  parsedStudents = allStudents
-    .filter((s) => EEE_PROGS.has(s.program))
+  const eeeRaw = allStudents.filter((s) => EEE_PROGS.has(s.program));
+  const maxCohortYr = eeeRaw.reduce((mx, s) => Math.max(mx, s.latestYr || 0), 0);
+  for (const s of eeeRaw) {
+    const st = s.yrStats[maxCohortYr];
+    if (!st) continue;
+    s1Total += st.s1T;
+    s1Blank += st.s1B;
+    s2Total += st.s2T;
+    s2Blank += st.s2B;
+    suppTokens += st.supps;
+  }
+
+  parsedStudents = eeeRaw
     .map((s) => ({
       name: s.name,
       campusId: s.campusId,
@@ -391,7 +527,32 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
 
   document.getElementById("crsSummaryText").innerHTML =
     `<strong>CRS Loaded:</strong> <code>${escapeHtml(fileName)}</code> • File date: <strong>${dateStr}</strong> • ` +
-    `<strong>${parsedStudents.length}</strong> EEE students ready for FEC review.`;
+    `<strong>${parsedStudents.length}</strong> EEE students.`;
+
+  // Detect academic cycle stage from blank S1 vs S2 ratios
+  const seasonBanner = document.getElementById("seasonDetectBanner");
+  const s1BlankRatio = s1Total > 0 ? s1Blank / s1Total : 0;
+  const s2BlankRatio = s2Total > 0 ? s2Blank / s2Total : 0;
+
+  if (s1BlankRatio > 0.65 && s2BlankRatio > 0.65) {
+    seasonBanner.style.display = "block";
+    seasonBanner.innerHTML =
+      `<strong>Detected Early-Year Registration Dump:</strong> Most Sem 1 &amp; Sem 2 marks are still blank. ` +
+      `<button class="secondary small" style="margin-left:0.4rem;" onclick="setLens('cleanup')">Switch View to Curriculum Cleanup (PY)</button>`;
+  } else if (s1BlankRatio < 0.35 && s2BlankRatio > 0.60) {
+    seasonBanner.style.display = "block";
+    seasonBanner.innerHTML =
+      `<strong>Detected Mid-Year CRS Dump (${dateStr}):</strong> Sem 1 marks are in, while ${Math.round(s2BlankRatio * 100)}% of Sem 2 courses are ungraded. ` +
+      `(In End-of-Year mode, ungraded Sem 2 courses count as 0 cr.) ` +
+      `<button class="primary small" style="margin-left:0.4rem;" onclick="setLens('midyear')">Switch View to Mid-Year FEC (Assume Sem 2 Passes)</button>`;
+  } else if (suppTokens === 0 && s2BlankRatio < 0.15 && s2Total > 50) {
+    seasonBanner.style.display = "block";
+    seasonBanner.innerHTML =
+      `<strong>Detected Post-Supp Final CRS Dump:</strong> Sem 1 &amp; Sem 2 marks resolved with 0 pending supps. ` +
+      `<button class="secondary small" style="margin-left:0.4rem;" onclick="setLens('eoy_final')">Switch View to Post-Supp Final FEC</button>`;
+  } else {
+    seasonBanner.style.display = "none";
+  }
 
   const warnBanner = document.getElementById("crsWarningBanner");
   if (fileName.toUpperCase().includes("GPA") || parsedStudents.length === 0) {
@@ -405,7 +566,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   document.getElementById("studentSelect").disabled = false;
   document.getElementById("streamFilter").disabled = false;
   document.getElementById("sortOrder").disabled = false;
-  updateExportBtnVisibility();
+  updateExportBtnLabel();
 
   currentCrsCacheKey = `${fileName}_${lastModifiedMs || 0}_${parsedStudents.length}`;
   const cachedTriage = await loadTriageFromIdb(currentCrsCacheKey);
@@ -430,6 +591,9 @@ function handleFilePicked(file) {
   reader.readAsText(file, "ISO-8859-1");
 }
 
+// ---------------------------------------------------------------------------
+// Background Web Worker ("⚡ Process All")
+// ---------------------------------------------------------------------------
 let fecWorker = null;
 let isWorkerRunning = false;
 
@@ -443,10 +607,10 @@ function updateProcessAllBtn(progressText) {
   }
   btn.disabled = false;
   if (isWorkerRunning) {
-    btn.textContent = progressText || "⏳ Processing… (Click to Stop)";
+    btn.textContent = progressText || "⏳ Processing… (Stop)";
     return;
   }
-  const doneCount = parsedStudents.filter((s) => Boolean(triageById[s.campusId])).length;
+  const doneCount = parsedStudents.filter((s) => Boolean(triageById[s.campusId]?.lenses)).length;
   const rem = parsedStudents.length - doneCount;
   if (rem === 0) {
     btn.textContent = `✓ All ${parsedStudents.length} Processed (Re-run)`;
@@ -457,7 +621,7 @@ function updateProcessAllBtn(progressText) {
 
 function ensureFecWorker() {
   if (fecWorker) return fecWorker;
-  fecWorker = new Worker("./fec-worker.js?v=20261129d");
+  fecWorker = new Worker("./fec-worker.js?v=20261129e");
   fecWorker.onmessage = async (ev) => {
     const msg = ev.data || {};
     if (msg.runId !== triageRunToken) return;
@@ -468,7 +632,6 @@ function ensureFecWorker() {
       triageById = { ...triageById, ...(msg.by_id || {}) };
       updateProcessAllBtn(`⏳ Processing ${msg.done} / ${msg.total}… (Stop)`);
       saveTriageToIdb(currentCrsCacheKey, triageById);
-      // Update chip counts & dropdown badges without losing current student position
       const streamVal = document.getElementById("streamFilter").value;
       const q = document.getElementById("searchInput").value.trim().toUpperCase();
       const streamMatches = [];
@@ -488,7 +651,7 @@ function ensureFecWorker() {
     } else if (msg.type === "ERROR") {
       isWorkerRunning = false;
       updateProcessAllBtn();
-      showFecError("Background batch worker error: " + msg.message);
+      showFecError("Background worker error: " + msg.message);
     }
   };
   return fecWorker;
@@ -497,7 +660,6 @@ function ensureFecWorker() {
 function triggerProcessAll(forceFullIfComplete) {
   if (!parsedStudents.length) return;
   if (isWorkerRunning) {
-    // Toggle pause/stop
     triageRunToken++;
     if (fecWorker) fecWorker.postMessage({ type: "CANCEL" });
     isWorkerRunning = false;
@@ -505,7 +667,7 @@ function triggerProcessAll(forceFullIfComplete) {
     return;
   }
 
-  let targets = parsedStudents.filter((s) => !triageById[s.campusId]);
+  let targets = parsedStudents.filter((s) => !triageById[s.campusId]?.lenses);
   if (targets.length === 0 && forceFullIfComplete) {
     triageById = {};
     targets = parsedStudents.slice();
@@ -517,7 +679,7 @@ function triggerProcessAll(forceFullIfComplete) {
 
   isWorkerRunning = true;
   const runId = ++triageRunToken;
-  updateProcessAllBtn(`⏳ Starting (${targets.length} students)…`);
+  updateProcessAllBtn(`⏳ Starting (${targets.length})…`);
   const w = ensureFecWorker();
   w.postMessage({
     type: "PROCESS_ALL",
@@ -527,8 +689,37 @@ function triggerProcessAll(forceFullIfComplete) {
 }
 
 // ---------------------------------------------------------------------------
-// Cohort Filtering, Sorting & Next/Previous Navigation
+// Lens Selection, Cohort Filtering & Prev/Next Navigation
 // ---------------------------------------------------------------------------
+function setLens(lensKey) {
+  if (!LENS_INFO[lensKey]) return;
+  document.getElementById("lensSelect").value = lensKey;
+  onLensChanged();
+}
+
+function onLensChanged() {
+  activeLens = document.getElementById("lensSelect").value;
+  document.getElementById("lensDescriptionText").textContent = LENS_INFO[activeLens]?.desc || "";
+  activeCodeFilter = "ALL";
+  applyFilters(true);
+  if (lastRenderedAudit) {
+    const st = parsedStudents[filteredIndices[currentPos]];
+    if (st) {
+      const saved = getStudentConvenorEntry(st.campusId);
+      document.getElementById("convCodeSelect").value = saved.decision || "";
+      document.getElementById("convNoteInput").value = saved.note || "";
+    }
+    renderDashboard(lastRenderedAudit, passOverrides.size > 0 || failOverrides.size > 0);
+  }
+}
+
+function getLensCodeForStudent(cid) {
+  const t = triageById[cid];
+  if (!t) return null;
+  if (t.lenses && t.lenses[activeLens]) return t.lenses[activeLens].pc;
+  return t.pc || null;
+}
+
 function matchesStream(prog, filterVal) {
   if (filterVal === "ALL") return true;
   if (filterVal === "EE_ALL") return prog === "EB009" || prog === "EB809";
@@ -540,17 +731,19 @@ function matchesStream(prog, filterVal) {
 function matchesCodeFilter(cid, codeFilter) {
   if (codeFilter === "ALL") return true;
   if (codeFilter === "REVIEWED") {
-    return Boolean(convenorDecisions[cid]);
+    const d = getStudentConvenorEntry(cid);
+    return Boolean(d.decision || d.note);
   }
   const t = triageById[cid];
-  if (!t) return false;
-  if (codeFilter === "ATTENTION") {
-    return ["RENN", "FECR", "FECP", "SUPP"].includes(t.pc) || Boolean(t.aa_course);
-  }
-  if (codeFilter === "AA") {
-    return Boolean(t.aa_course);
-  }
-  return t.pc === codeFilter;
+  const code = getLensCodeForStudent(cid);
+  if (!t || !code) return false;
+
+  if (codeFilter === "AUTO_CLEAR") return ["CONT", "POTA", "POTS"].includes(code);
+  if (codeFilter === "MUST_REVIEW") return ["RENN", "FECR", "FECP"].includes(code);
+  if (codeFilter === "FECR_FECP") return ["FECR", "FECP"].includes(code);
+  if (codeFilter === "SUPP_QUAS") return ["SUPP", "QUAS"].includes(code);
+  if (codeFilter === "AA") return Boolean(t.aa_course);
+  return code === codeFilter;
 }
 
 function renderTriageChips(streamMatches) {
@@ -558,37 +751,50 @@ function renderTriageChips(streamMatches) {
   if (!parsedStudents.length) return;
 
   let uncached = 0;
-  const counts = { ALL: streamMatches.length, CONT: 0, QUAL: 0, QUAS: 0, SUPP: 0, FECP: 0, FECR: 0, RENN: 0, ATTENTION: 0, AA: 0, REVIEWED: 0 };
+  const c = {
+    ALL: streamMatches.length,
+    AUTO_CLEAR: 0,
+    QUAL: 0,
+    SUPP: 0,
+    QUAS: 0,
+    RENN: 0,
+    FECR: 0,
+    FECP: 0,
+    AA: 0,
+    REVIEWED: 0
+  };
+
   for (const idx of streamMatches) {
     const cid = parsedStudents[idx].campusId;
+    const d = getStudentConvenorEntry(cid);
+    if (d.decision || d.note) c.REVIEWED++;
     const t = triageById[cid];
-    if (convenorDecisions[cid]) counts.REVIEWED++;
-    if (!t) { uncached++; continue; }
-    counts[t.pc] = (counts[t.pc] || 0) + 1;
-    if (["RENN", "FECR", "FECP", "SUPP"].includes(t.pc) || t.aa_course) counts.ATTENTION++;
-    if (t.aa_course) counts.AA++;
+    const code = getLensCodeForStudent(cid);
+    if (!t || !code) { uncached++; continue; }
+    if (["CONT", "POTA", "POTS"].includes(code)) c.AUTO_CLEAR++;
+    else if (c[code] !== undefined) c[code]++;
+    if (t.aa_course) c.AA++;
   }
 
   const hintHtml = uncached > 0
-    ? `<span style="font-size:0.76rem; color:#0f766e; font-weight:600; align-self:center; margin-right:0.25rem;">(${uncached} unscanned — click "⚡ Process All" above to populate all counts)</span>`
+    ? `<span style="font-size:0.76rem; color:#0f766e; font-weight:600; align-self:center; margin-right:0.25rem;">(${uncached} unscanned — click "⚡ Process All" above)</span>`
     : "";
 
   const defs = [
-    ["ALL", `All (${counts.ALL})`],
-    ["CONT", `CONT (${counts.CONT})`],
-    ["QUAL", `QUAL (${counts.QUAL})`],
-    ["QUAS", `QUAS (${counts.QUAS})`],
-    ["SUPP", `SUPP (${counts.SUPP})`],
-    ["FECP", `FECP (${counts.FECP})`],
-    ["FECR", `FECR (${counts.FECR})`],
-    ["RENN", `RENN (${counts.RENN})`],
-    ["ATTENTION", `⚠ Needs Review (${counts.ATTENTION})`],
-    ["AA", `AA Eligible (${counts.AA})`],
-    ["REVIEWED", `✓ Noted (${counts.REVIEWED})`]
+    ["ALL", `All (${c.ALL})`, ""],
+    ["AUTO_CLEAR", `✓ Auto-Clear CONT/POTA (${c.AUTO_CLEAR})`, "chip-clear"],
+    ["QUAL", `✓ QUAL (${c.QUAL})`, "chip-clear"],
+    ["SUPP", `⏳ SUPP (${c.SUPP})`, "chip-supp"],
+    ["QUAS", `⏳ QUAS (${c.QUAS})`, "chip-supp"],
+    ["RENN", `🔴 Must Review: RENN (${c.RENN})`, "chip-renn"],
+    ["FECR", `🟠 Review: FECR (${c.FECR})`, "chip-review"],
+    ["FECP", `🟠 Review: FECP (${c.FECP})`, "chip-review"],
+    ["AA", `★ AA (${c.AA})`, "chip-supp"],
+    ["REVIEWED", `✓ Convenor Noted (${c.REVIEWED})`, ""]
   ];
 
-  chipsEl.innerHTML = hintHtml + defs.map(([key, label]) =>
-    `<button class="filter-chip ${activeCodeFilter === key ? "active" : ""}" onclick="setCodeFilter('${key}')">${escapeHtml(label)}</button>`
+  chipsEl.innerHTML = hintHtml + defs.map(([key, label, extraCls]) =>
+    `<button class="filter-chip ${extraCls} ${activeCodeFilter === key ? "active" : ""}" onclick="setCodeFilter('${key}')">${escapeHtml(label)}</button>`
   ).join("");
 }
 
@@ -603,7 +809,6 @@ function applyFilters(preserveCurrentIfPossible) {
   const sortVal = document.getElementById("sortOrder").value;
   const q = document.getElementById("searchInput").value.trim().toUpperCase();
 
-  // First filter by stream + search for chip counts
   const streamMatches = [];
   for (let i = 0; i < parsedStudents.length; i++) {
     const s = parsedStudents[i];
@@ -618,12 +823,19 @@ function applyFilters(preserveCurrentIfPossible) {
   filteredIndices.sort((ia, ib) => {
     const a = parsedStudents[ia];
     const b = parsedStudents[ib];
+    const ca = getLensCodeForStudent(a.campusId);
+    const cb = getLensCodeForStudent(b.campusId);
     const ta = triageById[a.campusId];
     const tb = triageById[b.campusId];
-    if (sortVal === "RISK" && ta && tb) {
-      const ra = RISK_RANK[ta.pc] ?? 99;
-      const rb = RISK_RANK[tb.pc] ?? 99;
+
+    if (sortVal === "REVIEW_FIRST" && ca && cb) {
+      const ra = REVIEW_PRIORITY[ca] ?? 50;
+      const rb = REVIEW_PRIORITY[cb] ?? 50;
       if (ra !== rb) return ra - rb;
+    } else if (sortVal === "CLEAR_FIRST" && ca && cb) {
+      const ra = REVIEW_PRIORITY[ca] ?? 50;
+      const rb = REVIEW_PRIORITY[cb] ?? 50;
+      if (ra !== rb) return rb - ra;
     } else if (sortVal === "AYOS" && ta && tb) {
       if (tb.est_ayos !== ta.est_ayos) return tb.est_ayos - ta.est_ayos;
     } else if (sortVal === "GPA_ASC" && ta && tb) {
@@ -655,9 +867,10 @@ function populateDropdownOnly() {
   filteredIndices.forEach((sIdx, pos) => {
     const s = parsedStudents[sIdx];
     const t = triageById[s.campusId];
-    const dec = convenorDecisions[s.campusId];
-    const pcTag = t ? ` [${t.pc}${t.aa_course ? " • AA" : ""}]` : "";
-    const checkMark = dec ? " ✓" : "";
+    const code = getLensCodeForStudent(s.campusId);
+    const dec = getStudentConvenorEntry(s.campusId);
+    const pcTag = code ? ` [${code}${t?.aa_course ? " • AA" : ""}]` : "";
+    const checkMark = (dec.decision || dec.note) ? " ✓" : "";
     const opt = document.createElement("option");
     opt.value = String(pos);
     opt.textContent = `${s.campusId} — ${s.name} (${s.program})${pcTag}${checkMark}`;
@@ -670,16 +883,12 @@ function populateDropdownOnly() {
 
 function onDropdownChanged() {
   const pos = Number(document.getElementById("studentSelect").value);
-  if (!Number.isNaN(pos)) {
-    selectFilteredPosition(pos);
-  }
+  if (!Number.isNaN(pos)) selectFilteredPosition(pos);
 }
 
 function stepStudent(delta) {
   const target = currentPos + delta;
-  if (target >= 0 && target < filteredIndices.length) {
-    selectFilteredPosition(target);
-  }
+  if (target >= 0 && target < filteredIndices.length) selectFilteredPosition(target);
 }
 
 function updateNavButtons() {
@@ -697,7 +906,7 @@ async function selectFilteredPosition(pos) {
   updateNavButtons();
 
   const st = parsedStudents[filteredIndices[currentPos]];
-  const saved = convenorDecisions[st.campusId] || { decision: "", note: "" };
+  const saved = getStudentConvenorEntry(st.campusId);
   document.getElementById("convCodeSelect").value = saved.decision || "";
   document.getElementById("convNoteInput").value = saved.note || "";
 
@@ -705,7 +914,7 @@ async function selectFilteredPosition(pos) {
 }
 
 // ---------------------------------------------------------------------------
-// Single-Student High-Density Audit Execution & Rendering
+// Single-Student Audit & Rendering
 // ---------------------------------------------------------------------------
 function toggleSimCourse(code, mode) {
   if (mode === "pass") {
@@ -759,10 +968,16 @@ advise_student.run_browser_audit(
     return;
   }
 
+  lastRenderedAudit = parsed.audit;
+
   if (!hasSim) {
     const s = parsed.audit.standing;
     const p = parsed.audit.profile;
     triageById[st.campusId] = {
+      name: p.name,
+      program: p.program_code,
+      aspect: p.aspect,
+      ayos_crs: p.crs_ayos,
       pc: s.fec_decision_pc,
       actual_pc: s.actual_pc,
       pcsp_pc: s.pcsp_pc,
@@ -770,14 +985,21 @@ advise_student.run_browser_audit(
       aa_course: s.aa_course === "None" ? "" : s.aa_course,
       suppdes: s.outstanding_supps || [],
       suppdecr: s.suppdecr || 0,
+      ccyfailed: s.failed_current_year || [],
+      cmissing: parsed.audit.certification?.cmissing_raw || [],
       est_ayos: p.est_ayos,
       eedur: p.eedur,
       nstrikes: p.nstrikes,
+      lcrp: s.lcrp,
       totalcr: s.totalcr,
       rcurcr: s.rcurcr,
       ccrp: s.ccrp,
       gpa: s.gpa,
-      hons: ""
+      np1crpy: s.np1crpy,
+      np2crpy: s.np2crpy,
+      hons: "",
+      comments: p.comments || "",
+      lenses: parsed.audit.lenses
     };
     populateDropdownOnly();
     updateProcessAllBtn();
@@ -792,6 +1014,14 @@ function renderDashboard(audit, hasSim) {
   const p = audit.profile;
   const s = audit.standing;
   const c = audit.certification;
+  const lensObj = audit.lenses?.[activeLens] || {
+    pc: s.fec_decision_pc,
+    pmess: s.fec_decision_pmess,
+    ccrp: s.ccrp,
+    totalcr: s.totalcr,
+    alt_pc: s.pcsp_pc,
+    alt_pmess: s.pcsp_pmess
+  };
 
   const strikeBadge = p.nstrikes > 0
     ? `<span class="badge red">Prior Strikes: ${p.nstrikes}</span>`
@@ -815,33 +1045,38 @@ function renderDashboard(audit, hasSim) {
     </div>
   `;
 
-  const mainCls = pcBadgeClass(s.fec_decision_pc);
+  const mainPc = lensObj.pc;
+  const mainCls = pcBadgeClass(mainPc);
+  const framing = actionFraming(mainPc);
+  const lensTitle = LENS_INFO[activeLens]?.title || activeLens;
+
   document.getElementById("heroDecision").innerHTML = `
-    <div class="decision-card">
+    <div class="decision-card ${framing.cardCls}">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
         <div>
-          <div style="font-size:0.74rem; text-transform:uppercase; color:#475569; font-weight:700;">
-            ${hasSim ? "Simulated What-If FEC Code" : "Recommended EOY FEC Code"}
+          <div style="font-size:0.73rem; text-transform:uppercase; color:#475569; font-weight:700;">
+            ${hasSim ? "Custom Course Pass/Fail Test • " : ""}${escapeHtml(lensTitle)}
           </div>
-          <div style="font-size:0.82rem; color:#334155; margin-top:0.2rem;">${escapeHtml(s.fec_decision_pmess || "Normal Progression")}</div>
+          <div style="margin-top:0.2rem;"><span class="badge ${framing.chipCls}">${escapeHtml(framing.label)}</span></div>
+          <div style="font-size:0.82rem; color:#1e293b; margin-top:0.28rem; font-weight:500;">${escapeHtml(lensObj.pmess || "Meets progression requirement")}</div>
         </div>
-        <span class="badge ${mainCls} big-pc">${escapeHtml(s.fec_decision_pc)}</span>
+        <span class="badge ${mainCls} big-pc">${escapeHtml(mainPc)}</span>
       </div>
 
       <div class="vs-row">
         <div class="vs-box">
-          <div style="color:#475569; font-size:0.72rem; text-transform:uppercase;">Worst Case Now (Curr)</div>
-          <div><span class="badge ${pcBadgeClass(s.actual_pc)}">${escapeHtml(s.actual_pc)}</span> <span style="color:#475569;">${escapeHtml(s.actual_pmess || "OK")}</span></div>
+          <div style="color:#475569; font-size:0.71rem; text-transform:uppercase;">Graded Now (Curr)</div>
+          <div><span class="badge ${pcBadgeClass(s.actual_pc)}">${escapeHtml(s.actual_pc)}</span> <span style="color:#475569;">(${s.ccrp} cr)</span></div>
         </div>
         <div class="vs-box">
-          <div style="color:#475569; font-size:0.72rem; text-transform:uppercase;">If Awarded Supps/DE Pass</div>
-          <div><span class="badge ${pcBadgeClass(s.pcsp_pc)}">${escapeHtml(s.pcsp_pc)}</span> <span style="color:#475569;">${escapeHtml(s.pcsp_pmess || "OK")}</span></div>
+          <div style="color:#475569; font-size:0.71rem; text-transform:uppercase;">Pass All Registered (PY)</div>
+          <div><span class="badge ${pcBadgeClass(audit.lenses?.cleanup?.pc || "")}">${escapeHtml(audit.lenses?.cleanup?.pc || "-")}</span> <span style="color:#475569;">(${audit.lenses?.py?.ccrp ?? "-"} cr)</span></div>
         </div>
       </div>
     </div>
   `;
 
-  // Hero callout alerts (Pending Supps/DEs, Failed Courses, Additional Assessment, Honours)
+  // Hero callout alerts
   let alerts = "";
   if (s.outstanding_supps && s.outstanding_supps.length > 0) {
     alerts += `<div class="banner warn" style="margin:0.4rem 0;">
@@ -851,7 +1086,7 @@ function renderDashboard(audit, hasSim) {
   }
   if (s.aa_course && s.aa_course !== "None") {
     alerts += `<div class="banner warn" style="margin:0.4rem 0; border-color:#d97706;">
-      <strong>★ Additional Assessment Eligible:</strong> Passing single failed exam course <code>${escapeHtml(s.aa_course)}</code> allows graduation (<code>QUAL</code>)!
+      <strong>★ Additional Assessment Candidate:</strong> Passing single failed exam course <code>${escapeHtml(s.aa_course)}</code> allows graduation (<code>QUAL</code>)!
     </div>`;
   }
   if (s.failed_current_year && s.failed_current_year.length > 0) {
@@ -860,7 +1095,7 @@ function renderDashboard(audit, hasSim) {
       <code>${escapeHtml(s.failed_current_year.join(", "))}</code>
     </div>`;
   }
-  if (s.fec_decision_pc === "QUAL" || s.pcsp_pc === "QUAL") {
+  if (mainPc === "QUAL" || mainPc === "POTA" || mainPc === "POTS" || s.pcsp_pc === "QUAL") {
     alerts += `<div class="banner info" style="margin:0.4rem 0;">
       <strong>Graduation &amp; Honours Check:</strong> ${escapeHtml(s.honours_eligibility)} • <code>EEE4022</code> mark: <strong>${s.res4022 >= 0 ? s.res4022 + "%" : "N/A"}</strong>
     </div>`;
@@ -871,18 +1106,18 @@ function renderDashboard(audit, hasSim) {
   document.getElementById("metricsStrip").innerHTML = `
     <div class="stat-box">
       <div class="lbl">Total EEE Credits</div>
-      <div class="val">${s.totalcr} / ${s.rcurcr}</div>
-      <div class="note">${Math.max(0, s.rcurcr - s.totalcr)} cr remaining</div>
+      <div class="val">${lensObj.totalcr} / ${s.rcurcr}</div>
+      <div class="note">Graded now: ${s.totalcr} cr</div>
     </div>
     <div class="stat-box">
-      <div class="lbl">${p.current_year} Passed (ccrp)</div>
-      <div class="val">${s.ccrp} cr</div>
-      <div class="note">${s.suppdecr > 0 ? `+ ${s.suppdecr} cr pending supp/DE` : "0 cr pending supp/DE"}</div>
+      <div class="lbl">${p.current_year} Credits (View)</div>
+      <div class="val">${lensObj.ccrp} cr</div>
+      <div class="note">Graded now: ${s.ccrp} cr${s.suppdecr > 0 ? ` (+${s.suppdecr} supp)` : ""}</div>
     </div>
     <div class="stat-box">
-      <div class="lbl">Prior Year Passed (lcrp)</div>
+      <div class="lbl">Prior Year Passed</div>
       <div class="val">${s.lcrp} cr</div>
-      <div class="note">2-yr sum: ${s.ccrp + s.lcrp} cr</div>
+      <div class="note">Prior strikes: ${p.nstrikes}</div>
     </div>
     <div class="stat-box">
       <div class="lbl">FEC GPA</div>
@@ -902,7 +1137,7 @@ function renderDashboard(audit, hasSim) {
   `;
 
   // Current year courses
-  document.getElementById("currYearHeading").textContent = `${p.current_year} Course Results (${audit.current_year_courses.length})`;
+  document.getElementById("currYearHeading").textContent = `${p.current_year} Course Registrations (${audit.current_year_courses.length})`;
   const currRows = audit.current_year_courses.map((r) => {
     const stCls = r.status === "Passed" ? "green" : (r.status === "Failed" ? "red" : "amber");
     const attBadge = r.attempts >= 3
@@ -954,18 +1189,32 @@ function renderDashboard(audit, hasSim) {
     </table>
   `;
 
-  // 8 Progression scenarios
-  const scRows = audit.scenarios.map((sc) => `<tr>
-    <td><strong>${escapeHtml(sc.scenario)}</strong><div style="font-size:0.74rem; color:#475569;">${escapeHtml(sc.conditions)}</div></td>
-    <td><span class="badge ${pcBadgeClass(sc.pc)}">${escapeHtml(sc.pc)}</span></td>
-    <td>${escapeHtml(sc.pmess || "-")}</td>
-    <td>${sc.totalcr}</td>
-    <td>${sc.ccrp}</td>
-    <td>${sc.gpa.toFixed(1)}%</td>
-  </tr>`).join("");
+  // Clickable Scenarios + Yearly Activities Matrix
+  const rowLensMap = [
+    ["eoy_exam", "Nov/Dec EOY Pre-FEC", "Current marks vs awarded Supps/DEs passing", audit.lenses.eoy_exam],
+    ["cleanup", "Curriculum Cleanup (PY)", "Assumes all registered courses pass (POTA/POTS/Risk)", audit.lenses.cleanup],
+    ["midyear", "June/July Mid-Year FEC", "Actual Sem 1 marks + assumes Sem 2 passes", audit.lenses.midyear],
+    ["eoy_final", "Jan/Feb Post-Supp Final", "Definitive standing after Supps/DEs resolved", audit.lenses.eoy_final],
+    ["curr", "Raw: Current Graded (Curr)", "Pending & blank = 0 cr", audit.lenses.curr],
+    ["pspremb", "Raw: Best Case (PsPremB)", "Supps (50%) + remaining blank/OS/DE pass", audit.lenses.pspremb],
+    ["fspremb", "Raw: Supps Fail, Rest Pass", "Awarded supps fail; blank in-progress pass", audit.lenses.fspremb],
+    ["fsfrem", "Raw: Worst Case (FsFrem)", "All supps & blank courses fail", audit.lenses.fsfrem]
+  ];
+
+  const scRows = rowLensMap.map(([lKey, label, cond, obj]) => {
+    if (!obj) return "";
+    const isAct = activeLens === lKey ? "active-scen-row" : "";
+    return `<tr class="${isAct}" style="cursor:pointer;" onclick="setLens('${lKey}')" title="Click to switch entire cohort view to '${escapeHtml(label)}'">
+      <td><strong>${escapeHtml(label)}</strong><div style="font-size:0.73rem; color:#475569;">${escapeHtml(cond)}</div></td>
+      <td><span class="badge ${pcBadgeClass(obj.pc)}">${escapeHtml(obj.pc)}</span></td>
+      <td>${escapeHtml(obj.pmess || "-")}</td>
+      <td>${obj.totalcr}</td>
+      <td>${obj.ccrp}</td>
+    </tr>`;
+  }).join("");
   document.getElementById("scenariosBox").innerHTML = `
     <table>
-      <thead><tr><th>Scenario</th><th>Code</th><th>Trigger / Reason</th><th>Tot Cr</th><th>Yr Cr</th><th>GPA</th></tr></thead>
+      <thead><tr><th>FEC Activity / Scenario</th><th>Code</th><th>Trigger / Notes</th><th>Tot Cr</th><th>Yr Cr</th></tr></thead>
       <tbody>${scRows}</tbody>
     </table>
   `;
@@ -1010,7 +1259,7 @@ function renderDashboard(audit, hasSim) {
 }
 
 // ---------------------------------------------------------------------------
-// Keyboard Navigation (Left / Right Arrow keys) & Init
+// Keyboard Navigation & Init
 // ---------------------------------------------------------------------------
 window.addEventListener("keydown", (e) => {
   const tag = (e.target?.tagName || "").toUpperCase();

@@ -27,12 +27,13 @@ jobs:
           python-version: "3.11"
 
       - name: "Install minimal runtime dependencies"
-        run: pip install pandas numpy
+        run: pip install pandas numpy openpyxl
 
       - name: "Smoke test Pyodide entry points and POPIA redaction"
         run: |
           python3 - <<'EOF'
-          import json, sys
+          import base64, io, json, sys
+          import openpyxl
           sys.path.insert(0, ".")
           sys.path.insert(0, ".agents/skills/staffadvisor/scripts")
           import advise_student
@@ -43,7 +44,7 @@ jobs:
           synthetic_crs = "\n".join([
               "DOE,JANE,ABCDEF001,1234567,EB009",
               "2025,1,EB009,BSc(Eng) Electrical,1,CONT,,,,,,,,0,96,96,68.0,68.0,68.0",
-              "MAM1020F,2025,Mathematics IA,18,72,PA,18,18,EEE1008F,2025,Intro to Elec Eng,16,46S,FS,0,16",
+              ",MAM1020F,72,PA,18,18,Mathematics IA,,EEE1008F,46S,FS,0,16,Intro to Elec Eng",
               ",Passed:,,,,"
           ])
           res = json.loads(advise_student.run_browser_audit(
@@ -53,11 +54,32 @@ jobs:
           ))
           assert "error" not in res, res
           assert res["audit"]["profile"]["program_code"] == "EB009"
+          assert "lenses" in res["audit"] and "cleanup" in res["audit"]["lenses"]
           assert "ABCDEF001" not in res["anonymized_markdown"], "Campus ID leaked into anonymised markdown!"
           assert "DOE" not in res["anonymized_markdown"], "Student surname leaked into anonymised markdown!"
 
-          triage_res = json.loads(advise_student.run_browser_cohort_triage(synthetic_crs, "eoy-exam"))
+          triage_res = json.loads(advise_student.run_browser_cohort_triage(synthetic_crs, "eoy_exam"))
           assert "ABCDEF001" in triage_res["by_id"]
+          stu_triage = triage_res["by_id"]["ABCDEF001"]
+          for req_lens in ("eoy_exam", "eoy_final", "cleanup", "midyear", "curr", "py", "ps2", "pspremb", "fspremb", "fsfrem"):
+              assert req_lens in stu_triage["lenses"], f"Missing lens {req_lens}"
+
+          b64_xlsx = advise_student.generate_fec_excel_base64(json.dumps({
+              "lens_key": "eoy_exam",
+              "lens_label": "End-of-Year Pre-FEC (Before Jan Supps)",
+              "rows": [{
+                  "campusId": "ABCDEF001",
+                  "name": "DOE, JANE",
+                  "program": "EB009",
+                  "decision": "SUPP",
+                  "note": "Check deferred med cert",
+                  "triage": stu_triage,
+              }],
+          }))
+          raw_xlsx = base64.b64decode(b64_xlsx)
+          assert raw_xlsx[:2] == b"PK", "Expected valid zip/xlsx header"
+          wb = openpyxl.load_workbook(io.BytesIO(raw_xlsx))
+          assert wb.sheetnames == ["FEC_Decisions", "All_Stages_&_Scenarios", "Legend_&_2026_Rules"], wb.sheetnames
 
           chk = json.loads(advise_student.get_student_program_checklist("EB022", 2025))
           assert len(chk["groups"]["year1"]) > 5
