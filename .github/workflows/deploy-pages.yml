@@ -80,6 +80,10 @@ jobs:
           assert raw_xlsx[:2] == b"PK", "Expected valid zip/xlsx header"
           wb = openpyxl.load_workbook(io.BytesIO(raw_xlsx))
           assert wb.sheetnames == ["FEC_Decisions", "All_Stages_&_Scenarios", "Legend_&_2026_Rules"], wb.sheetnames
+          rec_res = json.loads(advise_student.parse_fec_excel_decisions(b64_xlsx, "eoy_exam"))
+          assert rec_res["imported_count"] == 1
+          assert rec_res["decisions"]["eoy_exam::ABCDEF001"]["decision"] == "SUPP"
+          assert rec_res["decisions"]["eoy_exam::ABCDEF001"]["note"] == "Check deferred med cert"
 
           chk = json.loads(advise_student.get_student_program_checklist("EB022", 2025))
           assert len(chk["groups"]["year1"]) > 5

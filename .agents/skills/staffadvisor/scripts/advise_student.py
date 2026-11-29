@@ -2332,5 +2332,113 @@ def generate_fec_excel_base64(payload_json: str) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def parse_fec_excel_decisions(b64_xlsx: str, default_lens_key: str = "eoy_exam") -> str:
+    """
+    Read a previously exported FEC_Decisions .xlsx workbook (even if edited directly
+    in Excel by a Programme Convenor) and extract all Convenor decisions & notes so
+    a session can be recovered or multiple convenor spreadsheets merged cleanly.
+    """
+    import base64
+    from datetime import datetime, timezone
+    import openpyxl
+
+    lens_reverse = {
+        "end-of-year pre-fec (before jan supps)": "eoy_exam",
+        "nov / dec — end-of-year pre-fec (before jan supps)": "eoy_exam",
+        "eoy_exam": "eoy_exam",
+        "post-supp final fec (after supps)": "eoy_final",
+        "jan / feb — post-supp final fec (after supps)": "eoy_final",
+        "eoy_final": "eoy_final",
+        "curriculum cleanup (post-registration)": "cleanup",
+        "feb / mar & aug — curriculum cleanup (if all registered pass)": "cleanup",
+        "cleanup": "cleanup",
+        "mid-year fec (after sem 1 exams)": "midyear",
+        "june / july — mid-year fec (sem 1 in, assume sem 2 passes)": "midyear",
+        "midyear": "midyear",
+        "what-if: current graded marks only (curr)": "curr",
+        "curr": "curr",
+        "what-if: pass all registered courses (py)": "py",
+        "py": "py",
+        "what-if: pass all sem 2 courses (ps2)": "ps2",
+        "ps2": "ps2",
+        "what-if: best case — supps & remaining pass (pspremb)": "pspremb",
+        "pspremb": "pspremb",
+        "what-if: supps fail, remaining blank pass (fspremb)": "fspremb",
+        "fspremb": "fspremb",
+        "what-if: worst case — all pending & blank fail (fsfrem)": "fsfrem",
+        "fsfrem": "fsfrem",
+    }
+    valid_codes = {"AGREE", "CONT", "QUAL", "QUAS", "SUPP", "FECP", "FECR", "RENN", "POTA", "POTS"}
+
+    raw_bytes = base64.b64decode(b64_xlsx)
+    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
+    ws = wb["FEC_Decisions"] if "FEC_Decisions" in wb.sheetnames else wb.active
+
+    rows = list(ws.iter_rows(values_only=True))
+    if not rows:
+        return json.dumps({"decisions": {}, "imported_count": 0, "total_rows": 0})
+
+    hdr = [str(c or "").strip().lower() for c in rows[0]]
+
+    def _col(names: List[str]) -> int:
+        for nm in names:
+            if nm in hdr:
+                return hdr.index(nm)
+        return -1
+
+    idx_cid = _col(["campus_id", "campusid", "student_id"])
+    idx_lens = _col(["active_lens", "lens"])
+    idx_fec = _col(["feccheck_code", "engine_code"])
+    idx_conv = _col(["convenor_review", "convenor_override", "decision"])
+    idx_final = _col(["final_code"])
+    idx_note = _col(["convenor_note", "note", "notes", "comments"])
+
+    if idx_cid < 0:
+        return json.dumps({"error": "Could not find 'Campus_ID' column in Excel sheet."})
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    out: Dict[str, Dict[str, str]] = {}
+    total_rows = 0
+
+    for r in rows[1:]:
+        if not r or idx_cid >= len(r):
+            continue
+        cid = str(r[idx_cid] or "").strip().upper()
+        if not cid:
+            continue
+        total_rows += 1
+
+        lens_raw = str(r[idx_lens] or "").strip().lower() if (0 <= idx_lens < len(r)) else ""
+        lkey = lens_reverse.get(lens_raw, default_lens_key or "eoy_exam")
+
+        fec_c = str(r[idx_fec] or "").strip().upper() if (0 <= idx_fec < len(r)) else ""
+        conv_c = str(r[idx_conv] or "").strip().upper() if (0 <= idx_conv < len(r)) else ""
+        final_c = str(r[idx_final] or "").strip().upper() if (0 <= idx_final < len(r)) else ""
+        note_s = str(r[idx_note] or "").strip() if (0 <= idx_note < len(r) and r[idx_note] is not None) else ""
+
+        dec = ""
+        if conv_c and conv_c not in ("UNREVIEWED", "NONE", "-"):
+            if conv_c in ("REVIEWED", "CONFIRMED", "OK", "YES", "✓"):
+                dec = "AGREE"
+            elif conv_c in valid_codes:
+                dec = conv_c
+        # Also detect if the user edited Final_Code directly in Excel!
+        if not dec and final_c in valid_codes and fec_c and final_c != fec_c:
+            dec = final_c
+
+        if dec or note_s:
+            out[f"{lkey}::{cid}"] = {
+                "decision": dec,
+                "note": note_s,
+                "updatedAt": now_iso,
+            }
+
+    return json.dumps({
+        "decisions": out,
+        "imported_count": len(out),
+        "total_rows": total_rows,
+    })
+
+
 if __name__ == "__main__":
     main()

@@ -4,6 +4,7 @@ const EEE_PROGS = new Set(["EB009", "EB809", "EB011", "EB811", "EB022", "EB822"]
 const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
+const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
 const CACHE_SCHEMA_VER = "v2";
 
 const LENS_INFO = {
@@ -80,6 +81,8 @@ let lastRenderedAudit = null;
 let passOverrides = new Set();
 let failOverrides = new Set();
 let convenorDecisions = {};
+let pendingRestoredSession = null;
+let suppressSessionSave = false;
 
 function escapeHtml(s) {
   return String(s ?? "")
@@ -206,14 +209,121 @@ function decisionSlotKey(cid) {
   return `${activeLens}::${cid}`;
 }
 
-function loadConvenorDecisions() {
+async function idbPutKey(key, val) {
+  try {
+    const db = await openCrsDb();
+    await new Promise((res) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put(val, key);
+      tx.oncomplete = () => res();
+      tx.onerror = () => res();
+    });
+  } catch (_) {}
+}
+
+async function idbGetKey(key) {
+  try {
+    const db = await openCrsDb();
+    return await new Promise((res) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(key);
+      req.onsuccess = () => res(req.result || null);
+      req.onerror = () => res(null);
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+function countActiveLensDecisions() {
+  const prefix = `${activeLens}::`;
+  let n = 0;
+  for (const [k, v] of Object.entries(convenorDecisions)) {
+    if (k.startsWith(prefix) && v && v.decision) n++;
+  }
+  return n;
+}
+
+function countAllDecisions() {
+  let n = 0;
+  for (const v of Object.values(convenorDecisions)) {
+    if (v && (v.decision || v.note)) n++;
+  }
+  return n;
+}
+
+function updateSessionSavePill(lastSavedIso) {
+  const pill = document.getElementById("sessionSavePill");
+  if (!pill) return;
+  const totalSaved = countAllDecisions();
+  let tStr = "";
+  if (lastSavedIso) {
+    try {
+      tStr = " • " + new Date(lastSavedIso).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" });
+    } catch (_) {}
+  }
+  pill.textContent = `💾 Auto-Saved: ${totalSaved}${tStr}`;
+  pill.className = "pill ok";
+}
+
+function persistSessionState() {
+  if (suppressSessionSave) return;
+  const nowIso = new Date().toISOString();
+  const curStudent = (currentPos >= 0 && currentPos < filteredIndices.length)
+    ? parsedStudents[filteredIndices[currentPos]]?.campusId || ""
+    : "";
+  const uiState = {
+    activeLens,
+    streamFilter: document.getElementById("streamFilter")?.value || "ALL",
+    sortOrder: document.getElementById("sortOrder")?.value || "ALPHA",
+    activeCodeFilter,
+    currentCampusId: curStudent,
+    savedAt: nowIso
+  };
+  try {
+    localStorage.setItem(DECISIONS_KEY, JSON.stringify(convenorDecisions));
+    localStorage.setItem(UI_SESSION_KEY, JSON.stringify(uiState));
+  } catch (_) {}
+  idbPutKey("decisions_backup_v2", convenorDecisions);
+  idbPutKey("ui_session_v2", uiState);
+  updateSessionSavePill(nowIso);
+}
+
+async function loadConvenorDecisions() {
+  let loaded = null;
   try {
     const raw = localStorage.getItem(DECISIONS_KEY);
-    if (raw) convenorDecisions = JSON.parse(raw) || {};
-  } catch (_) {
-    convenorDecisions = {};
+    if (raw) loaded = JSON.parse(raw);
+  } catch (_) {}
+  if (!loaded || Object.keys(loaded).length === 0) {
+    const idbBackup = await idbGetKey("decisions_backup_v2");
+    if (idbBackup && typeof idbBackup === "object") loaded = idbBackup;
   }
+  convenorDecisions = loaded || {};
+
+  let uiLoaded = null;
+  try {
+    const rawUi = localStorage.getItem(UI_SESSION_KEY);
+    if (rawUi) uiLoaded = JSON.parse(rawUi);
+  } catch (_) {}
+  if (!uiLoaded) {
+    uiLoaded = await idbGetKey("ui_session_v2");
+  }
+  pendingRestoredSession = uiLoaded || null;
+
+  updateSessionSavePill(uiLoaded?.savedAt || null);
   updateExportBtnLabel();
+}
+
+function showSessionBanner(htmlMsg) {
+  const el = document.getElementById("sessionRestoreBanner");
+  if (!el) return;
+  if (!htmlMsg) {
+    el.style.display = "none";
+    return;
+  }
+  el.style.display = "block";
+  el.innerHTML = htmlMsg;
 }
 
 function saveConvenorDecision() {
@@ -232,15 +342,124 @@ function saveConvenorDecision() {
       updatedAt: new Date().toISOString()
     };
   }
-  try {
-    localStorage.setItem(DECISIONS_KEY, JSON.stringify(convenorDecisions));
-  } catch (_) {}
+  persistSessionState();
   updateExportBtnLabel();
+  const streamMatches = getCurrentStreamMatches();
+  renderTriageChips(streamMatches);
+  renderProgressDashboard();
   populateDropdownOnly();
 }
 
 function getStudentConvenorEntry(cid) {
   return convenorDecisions[decisionSlotKey(cid)] || { decision: "", note: "" };
+}
+
+function isStudentDecided(cid) {
+  return Boolean(getStudentConvenorEntry(cid).decision);
+}
+
+function downloadSessionBackupJson() {
+  const curStudent = (currentPos >= 0 && currentPos < filteredIndices.length)
+    ? parsedStudents[filteredIndices[currentPos]]?.campusId || ""
+    : "";
+  const payload = {
+    schema: "uct_eee_fec_session_v2",
+    exportedAt: new Date().toISOString(),
+    uiSession: {
+      activeLens,
+      streamFilter: document.getElementById("streamFilter")?.value || "ALL",
+      sortOrder: document.getElementById("sortOrder")?.value || "ALPHA",
+      activeCodeFilter,
+      currentCampusId: curStudent
+    },
+    convenorDecisions
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `EEE_FEC_Session_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function handleRecoverFilePicked(file) {
+  if (!file) return;
+  showFecError("");
+  const fname = file.name || "";
+  try {
+    if (fname.toLowerCase().endsWith(".json")) {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      const incoming = parsed.convenorDecisions || parsed.decisions || parsed;
+      let merged = 0;
+      if (incoming && typeof incoming === "object") {
+        for (const [k, v] of Object.entries(incoming)) {
+          if (k.includes("::") && v && typeof v === "object" && (v.decision || v.note)) {
+            convenorDecisions[k] = v;
+            merged++;
+          }
+        }
+      }
+      if (parsed.uiSession && parsed.uiSession.activeLens && LENS_INFO[parsed.uiSession.activeLens]) {
+        activeLens = parsed.uiSession.activeLens;
+        document.getElementById("lensSelect").value = activeLens;
+        document.getElementById("lensDescriptionText").textContent = LENS_INFO[activeLens].desc;
+      }
+      persistSessionState();
+      applyFilters(true);
+      showSessionBanner(
+        `<strong>✓ Session Recovered from JSON:</strong> Merged <strong>${merged}</strong> convenor decision(s)/note(s) from <code>${escapeHtml(fname)}</code>.`
+      );
+      return;
+    }
+
+    // Otherwise handle .xlsx Excel workbook recovery / merge
+    if (!pyodideReady) {
+      showFecError("Python engine is still starting up — please wait a few seconds and try importing the Excel file again.");
+      return;
+    }
+    if (!openpyxlLoaded) {
+      showSessionBanner(`<strong>⏳ Loading Excel reader…</strong> Reading <code>${escapeHtml(fname)}</code>…`);
+      await pyodide.loadPackage(["openpyxl"]);
+      openpyxlLoaded = true;
+    }
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    const b64 = btoa(binary);
+    pyodide.globals.set("_js_imp_b64", b64);
+    pyodide.globals.set("_js_imp_lens", activeLens);
+    const resJson = await pyodide.runPythonAsync(`advise_student.parse_fec_excel_decisions(_js_imp_b64, _js_imp_lens)`);
+    const res = JSON.parse(resJson);
+    if (res.error) {
+      showFecError(res.error);
+      return;
+    }
+    let merged = 0;
+    for (const [k, v] of Object.entries(res.decisions || {})) {
+      convenorDecisions[k] = v;
+      merged++;
+    }
+    persistSessionState();
+    applyFilters(true);
+    if (currentPos >= 0 && currentPos < filteredIndices.length) {
+      const st = parsedStudents[filteredIndices[currentPos]];
+      const saved = getStudentConvenorEntry(st.campusId);
+      document.getElementById("convCodeSelect").value = saved.decision || "";
+      document.getElementById("convNoteInput").value = saved.note || "";
+    }
+    showSessionBanner(
+      `<strong>✓ Recovered / Merged from Excel:</strong> Restored <strong>${merged}</strong> convenor decision(s) &amp; note(s) across ${res.total_rows} row(s) from <code>${escapeHtml(fname)}</code>. (You can import multiple stream spreadsheets to combine them.)`
+    );
+  } catch (err) {
+    console.error(err);
+    showFecError("Failed to recover session from file: " + err.message);
+  }
 }
 
 function updateExportBtnLabel() {
@@ -353,7 +572,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261129e";
+    const v = "?v=20261129f";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -572,7 +791,38 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   const cachedTriage = await loadTriageFromIdb(currentCrsCacheKey);
   triageById = cachedTriage || {};
   updateProcessAllBtn();
-  applyFilters(false);
+
+  // Restore saved UI session (lens, stream, sort, filter, and exact student position) on startup
+  if (pendingRestoredSession) {
+    const sess = pendingRestoredSession;
+    pendingRestoredSession = null;
+    suppressSessionSave = true;
+    try {
+      if (sess.activeLens && LENS_INFO[sess.activeLens]) {
+        activeLens = sess.activeLens;
+        document.getElementById("lensSelect").value = activeLens;
+        document.getElementById("lensDescriptionText").textContent = LENS_INFO[activeLens].desc;
+      }
+      if (sess.streamFilter) document.getElementById("streamFilter").value = sess.streamFilter;
+      if (sess.sortOrder) document.getElementById("sortOrder").value = sess.sortOrder;
+      if (sess.activeCodeFilter) activeCodeFilter = sess.activeCodeFilter;
+    } finally {
+      suppressSessionSave = false;
+    }
+    applyFilters(false, sess.currentCampusId || null);
+    const totalDec = countAllDecisions();
+    if (totalDec > 0 || sess.currentCampusId) {
+      const resumedAt = (currentPos >= 0 && currentPos < filteredIndices.length)
+        ? parsedStudents[filteredIndices[currentPos]]?.campusId
+        : "";
+      showSessionBanner(
+        `<strong>✓ Previous Session Restored Automatically:</strong> <strong>${totalDec}</strong> saved decision(s)/note(s) loaded locally` +
+        (resumedAt ? ` • Resumed at <code>${escapeHtml(resumedAt)}</code> (${currentPos + 1} / ${filteredIndices.length}).` : ".")
+      );
+    }
+  } else {
+    applyFilters(false);
+  }
 }
 
 function handleFilePicked(file) {
@@ -621,7 +871,7 @@ function updateProcessAllBtn(progressText) {
 
 function ensureFecWorker() {
   if (fecWorker) return fecWorker;
-  fecWorker = new Worker("./fec-worker.js?v=20261129e");
+  fecWorker = new Worker("./fec-worker.js?v=20261129f");
   fecWorker.onmessage = async (ev) => {
     const msg = ev.data || {};
     if (msg.runId !== triageRunToken) return;
@@ -632,16 +882,9 @@ function ensureFecWorker() {
       triageById = { ...triageById, ...(msg.by_id || {}) };
       updateProcessAllBtn(`⏳ Processing ${msg.done} / ${msg.total}… (Stop)`);
       saveTriageToIdb(currentCrsCacheKey, triageById);
-      const streamVal = document.getElementById("streamFilter").value;
-      const q = document.getElementById("searchInput").value.trim().toUpperCase();
-      const streamMatches = [];
-      for (let i = 0; i < parsedStudents.length; i++) {
-        const s = parsedStudents[i];
-        if (!matchesStream(s.program, streamVal)) continue;
-        if (q && !s.campusId.includes(q) && !s.name.toUpperCase().includes(q)) continue;
-        streamMatches.push(i);
-      }
+      const streamMatches = getCurrentStreamMatches();
       renderTriageChips(streamMatches);
+      renderProgressDashboard();
       populateDropdownOnly();
     } else if (msg.type === "DONE") {
       isWorkerRunning = false;
@@ -728,15 +971,267 @@ function matchesStream(prog, filterVal) {
   return prog === filterVal;
 }
 
+function getCurrentStreamMatches() {
+  const streamVal = document.getElementById("streamFilter")?.value || "ALL";
+  const q = (document.getElementById("searchInput")?.value || "").trim().toUpperCase();
+  const streamMatches = [];
+  for (let i = 0; i < parsedStudents.length; i++) {
+    const s = parsedStudents[i];
+    if (!matchesStream(s.program, streamVal)) continue;
+    if (q && !s.campusId.includes(q) && !s.name.toUpperCase().includes(q)) continue;
+    streamMatches.push(i);
+  }
+  return streamMatches;
+}
+
+function computeGroupProgress(indices) {
+  const stats = {
+    total: indices.length,
+    decided: 0,
+    unrevTotal: 0,
+    unrevRenn: 0,
+    unrevFecr: 0,
+    unrevSupp: 0,
+    unrevClear: 0,
+    unrevUnscanned: 0
+  };
+  for (const idx of indices) {
+    const cid = parsedStudents[idx].campusId;
+    if (isStudentDecided(cid)) {
+      stats.decided++;
+      continue;
+    }
+    stats.unrevTotal++;
+    const code = getLensCodeForStudent(cid);
+    if (!code) {
+      stats.unrevUnscanned++;
+    } else if (code === "RENN") {
+      stats.unrevRenn++;
+    } else if (code === "FECR" || code === "FECP") {
+      stats.unrevFecr++;
+    } else if (code === "SUPP" || code === "QUAS") {
+      stats.unrevSupp++;
+    } else if (["CONT", "QUAL", "POTA", "POTS"].includes(code)) {
+      stats.unrevClear++;
+    } else {
+      stats.unrevFecr++;
+    }
+  }
+  return stats;
+}
+
+function renderProgressDashboard() {
+  const card = document.getElementById("progressDashboardCard");
+  if (!card) return;
+  if (!parsedStudents.length) {
+    card.style.display = "none";
+    return;
+  }
+  card.style.display = "block";
+
+  const streamSel = document.getElementById("streamFilter");
+  const streamVal = streamSel?.value || "ALL";
+  const streamLabel = streamSel?.options[streamSel.selectedIndex]?.text || "Selected Stream";
+  const streamIndices = [];
+  for (let i = 0; i < parsedStudents.length; i++) {
+    if (matchesStream(parsedStudents[i].program, streamVal)) streamIndices.push(i);
+  }
+
+  const st = computeGroupProgress(streamIndices);
+  const pct = st.total > 0 ? Math.round((st.decided / st.total) * 100) : 0;
+  const actionableLeft = st.unrevRenn + st.unrevFecr + st.unrevSupp;
+
+  document.getElementById("progressSummaryTitle").innerHTML =
+    `📊 Convenor Grading Progress — <strong>${escapeHtml(streamLabel)}</strong>: ` +
+    `<span style="color:${pct === 100 ? "#15803d" : "#0369a1"};">${st.decided} / ${st.total} Signed Off (${pct}%)</span>`;
+
+  document.getElementById("progressSummaryRight").innerHTML =
+    st.unrevUnscanned > 0
+      ? `<span style="color:#0f766e;">${st.unrevUnscanned} unscanned — click "⚡ Process All" to classify all students</span>`
+      : (actionableLeft === 0 && st.unrevClear === 0
+          ? `<span style="color:#15803d;">✓ Stream 100% Complete! Ready to Export Excel</span>`
+          : `Non-Clear Left: <strong>${actionableLeft}</strong> (RENN: ${st.unrevRenn} • FECR/P: ${st.unrevFecr} • SUPP/QUAS: ${st.unrevSupp}) • Auto-Clear Left: ${st.unrevClear}`);
+
+  const w = (n) => (st.total > 0 ? ((n / st.total) * 100).toFixed(2) : "0");
+
+  // 3-programme breakdown
+  const progDefs = [
+    ["EE_ALL", "Electrical (EB009 + EB809)"],
+    ["ME_ALL", "Mechatronics (EB011 + EB811)"],
+    ["EC_ALL", "Elec & Comp (EB022 + EB822)"]
+  ];
+  const progCardsHtml = progDefs.map(([code, title]) => {
+    const pIdx = [];
+    for (let i = 0; i < parsedStudents.length; i++) {
+      if (matchesStream(parsedStudents[i].program, code)) pIdx.push(i);
+    }
+    const ps = computeGroupProgress(pIdx);
+    const ppct = ps.total > 0 ? Math.round((ps.decided / ps.total) * 100) : 0;
+    const pActLeft = ps.unrevRenn + ps.unrevFecr + ps.unrevSupp;
+    const isSel = streamVal === code ? "active-stream" : "";
+    return `<div class="stream-mini-card ${isSel}" onclick="selectProgStream('${code}')" title="Click to switch Stream filter to ${escapeHtml(title)}">
+      <div style="display:flex; justify-content:space-between; font-size:0.8rem; font-weight:700; color:#0f172a;">
+        <span>${escapeHtml(title)}</span>
+        <span style="color:${ppct === 100 && ps.total > 0 ? "#15803d" : "#0369a1"};">${ps.decided}/${ps.total} (${ppct}%)</span>
+      </div>
+      <div class="prog-track" style="height:8px; margin:0.3rem 0;">
+        <div class="prog-seg" style="width:${ps.total > 0 ? (ps.decided / ps.total) * 100 : 0}%; background:#16a34a;"></div>
+        <div class="prog-seg" style="width:${ps.total > 0 ? (ps.unrevClear / ps.total) * 100 : 0}%; background:#86efac;"></div>
+        <div class="prog-seg" style="width:${ps.total > 0 ? (ps.unrevSupp / ps.total) * 100 : 0}%; background:#fcd34d;"></div>
+        <div class="prog-seg" style="width:${ps.total > 0 ? (ps.unrevFecr / ps.total) * 100 : 0}%; background:#fb923c;"></div>
+        <div class="prog-seg" style="width:${ps.total > 0 ? (ps.unrevRenn / ps.total) * 100 : 0}%; background:#ef4444;"></div>
+      </div>
+      <div style="font-size:0.73rem; color:#475569;">
+        ${ps.unrevUnscanned > 0
+          ? `<span>${ps.unrevUnscanned} unscanned</span>`
+          : `Review/Supp left: <strong>${pActLeft}</strong> (🔴 ${ps.unrevRenn} RENN) • Clear left: <strong>${ps.unrevClear}</strong>`}
+      </div>
+    </div>`;
+  }).join("");
+
+  document.getElementById("progressDashboardBody").innerHTML = `
+    <div class="prog-track" title="Dark Green: Signed Off (${st.decided}) | Light Green: Unreviewed Auto-Clear (${st.unrevClear}) | Amber: Unreviewed SUPP/QUAS (${st.unrevSupp}) | Orange: Unreviewed FECR/FECP (${st.unrevFecr}) | Red: Unreviewed RENN (${st.unrevRenn})">
+      <div class="prog-seg" style="width:${w(st.decided)}%; background:#16a34a;"></div>
+      <div class="prog-seg" style="width:${w(st.unrevClear)}%; background:#86efac;"></div>
+      <div class="prog-seg" style="width:${w(st.unrevSupp)}%; background:#fcd34d;"></div>
+      <div class="prog-seg" style="width:${w(st.unrevFecr)}%; background:#fb923c;"></div>
+      <div class="prog-seg" style="width:${w(st.unrevRenn)}%; background:#ef4444;"></div>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.45rem;">
+      <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
+        <span style="font-size:0.76rem; font-weight:700; color:#334155;">Remaining Queue:</span>
+        <button class="filter-chip ${activeCodeFilter === "UNREVIEWED_ALL" ? "active" : ""}" onclick="setCodeFilter('UNREVIEWED_ALL')">⏳ All Unreviewed (${st.unrevTotal})</button>
+        <button class="filter-chip chip-renn ${activeCodeFilter === "UNREVIEWED_RENN" ? "active" : ""}" onclick="setCodeFilter('UNREVIEWED_RENN')">🔴 RENN Left (${st.unrevRenn})</button>
+        <button class="filter-chip chip-review ${activeCodeFilter === "UNREVIEWED_FECR_FECP" ? "active" : ""}" onclick="setCodeFilter('UNREVIEWED_FECR_FECP')">🟠 FECR/FECP Left (${st.unrevFecr})</button>
+        <button class="filter-chip chip-supp ${activeCodeFilter === "UNREVIEWED_SUPP_QUAS" ? "active" : ""}" onclick="setCodeFilter('UNREVIEWED_SUPP_QUAS')">⏳ SUPP/QUAS Left (${st.unrevSupp})</button>
+        <button class="filter-chip chip-clear ${activeCodeFilter === "UNREVIEWED_CLEAR" ? "active" : ""}" onclick="setCodeFilter('UNREVIEWED_CLEAR')">✓ Auto-Clear Left (${st.unrevClear})</button>
+        <button class="filter-chip ${activeCodeFilter === "REVIEWED" ? "active" : ""}" onclick="setCodeFilter('REVIEWED')">✅ Signed Off (${st.decided})</button>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:0.4rem;">
+        <button class="secondary small" onclick="jumpToNextUnreviewed()" ${st.unrevTotal === 0 ? "disabled" : ""}>Jump to Next Unreviewed →</button>
+        <button class="primary small" style="background:#15803d;" onclick="bulkConfirmAutoClear()" ${st.unrevClear === 0 ? "disabled" : ""} title="Mark all unreviewed CONT / QUAL / POTA / POTS students in ${escapeHtml(streamLabel)} as Reviewed &amp; Confirmed">✓ Bulk Sign-Off Auto-Clear (${st.unrevClear})</button>
+        <button class="secondary small" style="color:#991b1b;" onclick="clearStreamDecisions()" ${st.decided === 0 ? "disabled" : ""} title="Clear saved convenor decisions for ${escapeHtml(streamLabel)} in the active view">Reset Stream Decisions</button>
+      </div>
+    </div>
+
+    <div class="stream-cards-grid">${progCardsHtml}</div>
+  `;
+}
+
+function selectProgStream(streamCode) {
+  const sel = document.getElementById("streamFilter");
+  if (!sel) return;
+  sel.value = sel.value === streamCode ? "ALL" : streamCode;
+  applyFilters(false);
+}
+
+function bulkConfirmAutoClear() {
+  const streamSel = document.getElementById("streamFilter");
+  const streamVal = streamSel?.value || "ALL";
+  const streamLabel = streamSel?.options[streamSel.selectedIndex]?.text || "Selected Stream";
+
+  const targets = [];
+  for (let i = 0; i < parsedStudents.length; i++) {
+    const s = parsedStudents[i];
+    if (!matchesStream(s.program, streamVal)) continue;
+    if (isStudentDecided(s.campusId)) continue;
+    const code = getLensCodeForStudent(s.campusId);
+    if (code && ["CONT", "QUAL", "POTA", "POTS"].includes(code)) {
+      targets.push(s.campusId);
+    }
+  }
+  if (!targets.length) return;
+  if (!window.confirm(`Sign off all ${targets.length} unreviewed Auto-Clear (CONT / QUAL / POTA / POTS) students in "${streamLabel}" as Confirmed?`)) {
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  for (const cid of targets) {
+    const k = decisionSlotKey(cid);
+    const prev = convenorDecisions[k] || {};
+    convenorDecisions[k] = {
+      decision: "AGREE",
+      note: prev.note || "",
+      updatedAt: nowIso
+    };
+  }
+  persistSessionState();
+  applyFilters(true);
+  if (currentPos >= 0 && currentPos < filteredIndices.length) {
+    const st = parsedStudents[filteredIndices[currentPos]];
+    const saved = getStudentConvenorEntry(st.campusId);
+    document.getElementById("convCodeSelect").value = saved.decision || "";
+  }
+}
+
+function clearStreamDecisions() {
+  const streamSel = document.getElementById("streamFilter");
+  const streamVal = streamSel?.value || "ALL";
+  const streamLabel = streamSel?.options[streamSel.selectedIndex]?.text || "Selected Stream";
+  if (!window.confirm(`Clear saved convenor decisions for "${streamLabel}" under the current view (${LENS_INFO[activeLens]?.title || activeLens})?`)) {
+    return;
+  }
+  for (const s of parsedStudents) {
+    if (!matchesStream(s.program, streamVal)) continue;
+    delete convenorDecisions[decisionSlotKey(s.campusId)];
+  }
+  persistSessionState();
+  applyFilters(true);
+}
+
+function jumpToNextUnreviewed() {
+  if (!filteredIndices.length) return;
+  for (let offset = 1; offset <= filteredIndices.length; offset++) {
+    const pos = (Math.max(currentPos, 0) + offset) % filteredIndices.length;
+    const cid = parsedStudents[filteredIndices[pos]].campusId;
+    if (!isStudentDecided(cid)) {
+      selectFilteredPosition(pos);
+      return;
+    }
+  }
+  // If none left in current filter, switch to UNREVIEWED_ALL across the stream
+  activeCodeFilter = "UNREVIEWED_ALL";
+  applyFilters(false);
+}
+
+function confirmAndNextUnreviewed() {
+  if (currentPos < 0 || currentPos >= filteredIndices.length) return;
+  const prevPos = currentPos;
+  const sel = document.getElementById("convCodeSelect");
+  if (!sel.value) {
+    sel.value = "AGREE";
+  }
+  saveConvenorDecision();
+
+  if (activeCodeFilter.startsWith("UNREVIEWED_")) {
+    applyFilters(false);
+    if (filteredIndices.length > 0) {
+      selectFilteredPosition(Math.min(prevPos, filteredIndices.length - 1));
+    }
+    return;
+  }
+  jumpToNextUnreviewed();
+}
+
 function matchesCodeFilter(cid, codeFilter) {
   if (codeFilter === "ALL") return true;
+  const decided = isStudentDecided(cid);
+  const d = getStudentConvenorEntry(cid);
   if (codeFilter === "REVIEWED") {
-    const d = getStudentConvenorEntry(cid);
-    return Boolean(d.decision || d.note);
+    return decided;
+  }
+  if (codeFilter === "UNREVIEWED_ALL") {
+    return !decided;
   }
   const t = triageById[cid];
   const code = getLensCodeForStudent(cid);
   if (!t || !code) return false;
+
+  if (codeFilter === "UNREVIEWED_RENN") return !decided && code === "RENN";
+  if (codeFilter === "UNREVIEWED_FECR_FECP") return !decided && (code === "FECR" || code === "FECP");
+  if (codeFilter === "UNREVIEWED_SUPP_QUAS") return !decided && (code === "SUPP" || code === "QUAS");
+  if (codeFilter === "UNREVIEWED_CLEAR") return !decided && ["CONT", "QUAL", "POTA", "POTS"].includes(code);
 
   if (codeFilter === "AUTO_CLEAR") return ["CONT", "POTA", "POTS"].includes(code);
   if (codeFilter === "MUST_REVIEW") return ["RENN", "FECR", "FECP"].includes(code);
@@ -766,8 +1261,7 @@ function renderTriageChips(streamMatches) {
 
   for (const idx of streamMatches) {
     const cid = parsedStudents[idx].campusId;
-    const d = getStudentConvenorEntry(cid);
-    if (d.decision || d.note) c.REVIEWED++;
+    if (isStudentDecided(cid)) c.REVIEWED++;
     const t = triageById[cid];
     const code = getLensCodeForStudent(cid);
     if (!t || !code) { uncached++; continue; }
@@ -790,7 +1284,7 @@ function renderTriageChips(streamMatches) {
     ["FECR", `🟠 Review: FECR (${c.FECR})`, "chip-review"],
     ["FECP", `🟠 Review: FECP (${c.FECP})`, "chip-review"],
     ["AA", `★ AA (${c.AA})`, "chip-supp"],
-    ["REVIEWED", `✓ Convenor Noted (${c.REVIEWED})`, ""]
+    ["REVIEWED", `✅ Signed Off (${c.REVIEWED})`, ""]
   ];
 
   chipsEl.innerHTML = hintHtml + defs.map(([key, label, extraCls]) =>
@@ -803,20 +1297,13 @@ function setCodeFilter(key) {
   applyFilters(false);
 }
 
-function applyFilters(preserveCurrentIfPossible) {
+function applyFilters(preserveCurrentIfPossible, targetCampusId = null) {
   const prevStudentIdx = (currentPos >= 0 && currentPos < filteredIndices.length) ? filteredIndices[currentPos] : null;
-  const streamVal = document.getElementById("streamFilter").value;
   const sortVal = document.getElementById("sortOrder").value;
-  const q = document.getElementById("searchInput").value.trim().toUpperCase();
+  const streamMatches = getCurrentStreamMatches();
 
-  const streamMatches = [];
-  for (let i = 0; i < parsedStudents.length; i++) {
-    const s = parsedStudents[i];
-    if (!matchesStream(s.program, streamVal)) continue;
-    if (q && !s.campusId.includes(q) && !s.name.toUpperCase().includes(q)) continue;
-    streamMatches.push(i);
-  }
   renderTriageChips(streamMatches);
+  renderProgressDashboard();
 
   filteredIndices = streamMatches.filter((i) => matchesCodeFilter(parsedStudents[i].campusId, activeCodeFilter));
 
@@ -850,11 +1337,15 @@ function applyFilters(preserveCurrentIfPossible) {
     currentPos = -1;
     updateNavButtons();
     document.getElementById("fecDashboard").style.display = "none";
+    persistSessionState();
     return;
   }
 
   let nextPos = 0;
-  if (preserveCurrentIfPossible && prevStudentIdx !== null) {
+  if (targetCampusId) {
+    const tPos = filteredIndices.findIndex((sIdx) => parsedStudents[sIdx].campusId === targetCampusId);
+    if (tPos !== -1) nextPos = tPos;
+  } else if (preserveCurrentIfPossible && prevStudentIdx !== null) {
     const found = filteredIndices.indexOf(prevStudentIdx);
     if (found !== -1) nextPos = found;
   }
@@ -870,10 +1361,12 @@ function populateDropdownOnly() {
     const code = getLensCodeForStudent(s.campusId);
     const dec = getStudentConvenorEntry(s.campusId);
     const pcTag = code ? ` [${code}${t?.aa_course ? " • AA" : ""}]` : "";
-    const checkMark = (dec.decision || dec.note) ? " ✓" : "";
+    const decTag = dec.decision
+      ? (dec.decision === "AGREE" ? " ✅" : ` ✅→${dec.decision}`)
+      : (dec.note ? " 📝" : "");
     const opt = document.createElement("option");
     opt.value = String(pos);
-    opt.textContent = `${s.campusId} — ${s.name} (${s.program})${pcTag}${checkMark}`;
+    opt.textContent = `${s.campusId} — ${s.name} (${s.program})${pcTag}${decTag}`;
     sel.appendChild(opt);
   });
   if (currentPos >= 0 && currentPos < filteredIndices.length) {
@@ -909,6 +1402,7 @@ async function selectFilteredPosition(pos) {
   const saved = getStudentConvenorEntry(st.campusId);
   document.getElementById("convCodeSelect").value = saved.decision || "";
   document.getElementById("convNoteInput").value = saved.note || "";
+  persistSessionState();
 
   await runCurrentStudentAudit();
 }
@@ -1002,6 +1496,7 @@ advise_student.run_browser_audit(
       lenses: parsed.audit.lenses
     };
     populateDropdownOnly();
+    renderProgressDashboard();
     updateProcessAllBtn();
     saveTriageToIdb(currentCrsCacheKey, triageById);
   }
@@ -1275,7 +1770,7 @@ window.addEventListener("keydown", (e) => {
 
 window.addEventListener("DOMContentLoaded", async () => {
   initFecEngine();
-  try { loadConvenorDecisions(); } catch (_) {}
+  try { await loadConvenorDecisions(); } catch (_) {}
   const cached = await loadCrsFromIdb();
   if (cached && cached.rawText) {
     await indexCrsForFec(cached.rawText, cached.fileName || "CURRENT_ADVISING_CRS.csv", cached.lastModified);

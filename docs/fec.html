@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FEC Lifecycle &amp; Convenor Review — UCT Electrical Engineering</title>
-  <link rel="stylesheet" href="./styles.css?v=20261129e" />
+  <link rel="stylesheet" href="./styles.css?v=20261129f" />
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
   <style>
     .sticky-nav {
@@ -19,6 +19,39 @@
       margin-bottom: 1rem;
       box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
     }
+    .prog-track {
+      display: flex;
+      width: 100%;
+      height: 14px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #e2e8f0;
+      border: 1px solid #cbd5e1;
+      margin: 0.45rem 0 0.55rem 0;
+    }
+    .prog-seg {
+      height: 100%;
+      transition: width 0.2s ease;
+    }
+    .stream-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.65rem;
+      margin-top: 0.6rem;
+    }
+    @media (max-width: 900px) {
+      .stream-cards-grid { grid-template-columns: 1fr; }
+    }
+    .stream-mini-card {
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 0.5rem 0.7rem;
+      background: #f8fafc;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .stream-mini-card:hover { border-color: #0284c7; background: #f0f9ff; }
+    .stream-mini-card.active-stream { border: 2px solid var(--accent); background: #eff6ff; }
     .lens-bar {
       display: flex;
       flex-wrap: wrap;
@@ -138,28 +171,44 @@
     <div class="status-pills">
       <a href="./index.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">← All Apps</a>
       <a href="./unseat.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">UNSEAT Advising</a>
+      <span class="pill ok" id="sessionSavePill" title="Decisions and current student position are auto-saved locally in your browser">💾 Saved: 0</span>
       <span class="pill warn" id="engineStatus">Loading Python Engine…</span>
       <span class="pill warn" id="crsPill">No CRS Loaded</span>
     </div>
   </header>
 
   <main class="container">
-    <!-- CRS Loader & Actions Bar -->
+    <!-- CRS Loader & Session Recovery Bar -->
     <section class="card no-print" style="padding:0.75rem 1.1rem;">
       <div class="crs-bar">
         <div class="crs-info" id="crsSummaryText">
           <strong>1. Load CRS CSV:</strong> Select <code>CURRENT_ADVISING_CRS.csv</code> (or any pre-FEC / cleanup CRS dump from <code>EE Department/FEC</code>).
-          Processed &amp; cached 100% locally in your browser (POPIA-safe).
+          CRS, cohort codes &amp; convenor decisions are <strong>auto-saved locally</strong> across browser restarts (POPIA-safe).
         </div>
         <div class="controls-row">
           <input type="file" id="crsFileInput" accept=".csv,.txt" style="display:none;" onchange="handleFilePicked(this.files[0])" />
+          <input type="file" id="sessionRecoverInput" accept=".xlsx,.json" style="display:none;" onchange="handleRecoverFilePicked(this.files[0]); this.value='';" />
           <button class="primary small" onclick="document.getElementById('crsFileInput').click()">Load / Update CRS CSV</button>
           <button class="primary small" id="processAllBtn" style="background:#0f766e;" onclick="triggerProcessAll(true)" disabled>⚡ Process All Students</button>
           <button class="primary small" id="exportExcelBtn" style="background:#1d4ed8;" onclick="exportExcelWorkbook()" disabled>📊 Export Excel (.xlsx)</button>
+          <button class="secondary small" onclick="document.getElementById('sessionRecoverInput').click()" title="Recover or merge decisions from an exported .xlsx Excel file or .json session backup">📂 Recover / Merge (.xlsx / .json)</button>
+          <button class="secondary small" id="backupJsonBtn" onclick="downloadSessionBackupJson()" title="Download an instant lightweight .json snapshot of all saved decisions and your current position">💾 Backup (.json)</button>
         </div>
       </div>
-      <div id="seasonDetectBanner" class="banner info" style="display:none; margin-bottom:0;"></div>
-      <div id="crsWarningBanner" class="banner warn" style="display:none; margin-bottom:0;"></div>
+      <div id="sessionRestoreBanner" class="banner info" style="display:none; margin-top:0.45rem; margin-bottom:0;"></div>
+      <div id="seasonDetectBanner" class="banner info" style="display:none; margin-top:0.45rem; margin-bottom:0;"></div>
+      <div id="crsWarningBanner" class="banner warn" style="display:none; margin-top:0.45rem; margin-bottom:0;"></div>
+    </section>
+
+    <!-- Convenor Grading & Sign-Off Progress Dashboard -->
+    <section class="card no-print" id="progressDashboardCard" style="display:none; padding:0.75rem 1.1rem;">
+      <details id="progressDetails" open>
+        <summary style="cursor:pointer; font-weight:700; color:#0f172a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+          <span id="progressSummaryTitle">📊 Convenor Grading &amp; Sign-Off Progress</span>
+          <span id="progressSummaryRight" style="font-size:0.8rem; font-weight:600; color:#475569;"></span>
+        </summary>
+        <div id="progressDashboardBody" style="margin-top:0.45rem;"></div>
+      </details>
     </section>
 
     <!-- Sticky Activity Selector + Filter + Prev/Next Bar -->
@@ -264,7 +313,8 @@
             <option value="POTA">Override → POTA (Pot. April Grad)</option>
             <option value="POTS">Override → POTS (Pot. Sept Grad)</option>
           </select>
-          <input type="text" id="convNoteInput" placeholder="Convenor note (included in Excel export — auto-saved locally)…" oninput="saveConvenorDecision()" style="flex:1; min-width:250px;" />
+          <input type="text" id="convNoteInput" placeholder="Convenor note (included in Excel export — auto-saved locally)…" oninput="saveConvenorDecision()" style="flex:1; min-width:230px;" />
+          <button class="primary small" style="background:#15803d;" onclick="confirmAndNextUnreviewed()" title="Mark student as Reviewed &amp; Confirmed (or keep selected Override) and jump to the next unreviewed student">✓ Confirm &amp; Next Unreviewed →</button>
           <button class="secondary small" id="resetSimBtn" onclick="resetWhatIf()" style="display:none;">Reset Course Pass/Fail Test</button>
         </div>
       </section>
@@ -319,6 +369,6 @@
     </div>
   </main>
 
-  <script src="./fec.js?v=20261129e"></script>
+  <script src="./fec.js?v=20261129f"></script>
 </body>
 </html>
