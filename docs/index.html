@@ -14,16 +14,32 @@
     </div>
   </header>
 
-  <main class="container" style="max-width:960px; padding-top:1.5rem;">
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:1.25rem;">
+  <main class="container" style="max-width:1100px; padding-top:1.5rem;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:1.25rem;">
       <section class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
         <div>
-          <span class="badge blue" style="margin-bottom:0.5rem;">STAFF ADVISORS &amp; FEC</span>
-          <h2 style="font-size:1.25rem; margin-bottom:0.4rem;">UNSEAT (<code>unseat.html</code>)</h2>
-          <div style="font-size:0.85rem; font-weight:600; color:#475569; margin-bottom:0.65rem;">
+          <span class="badge red" style="margin-bottom:0.5rem;">PROGRAMME CONVENORS &amp; PRE-FEC</span>
+          <h2 style="font-size:1.2rem; margin-bottom:0.4rem;">FEC Convenor Review (<code>fec.html</code>)</h2>
+          <div style="font-size:0.84rem; font-weight:600; color:#475569; margin-bottom:0.65rem;">
+            Rapid End-of-Year Progression Code Triage &amp; Review
+          </div>
+          <p style="color:#334155; font-size:0.88rem;">
+            Single-page high-density progression review for FEC meetings. Computes cohort progression codes (<code>CONT</code>, <code>QUAL</code>, <code>QUAS</code>, <code>SUPP</code>, <code>FECP</code>, <code>FECR</code>, <code>RENN</code>, Additional Assessment), filters by stream or risk, and steps through students via <strong>Previous / Next</strong> (or arrow keys) with exportable convenor notes.
+          </p>
+        </div>
+        <div style="margin-top:0.75rem;">
+          <a class="btn-link primary" style="background:#1e293b;" href="./fec.html">Open FEC Convenor Review →</a>
+        </div>
+      </section>
+
+      <section class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
+        <div>
+          <span class="badge blue" style="margin-bottom:0.5rem;">STAFF ADVISORS &amp; REGISTRATION</span>
+          <h2 style="font-size:1.2rem; margin-bottom:0.4rem;">UNSEAT (<code>unseat.html</code>)</h2>
+          <div style="font-size:0.84rem; font-weight:600; color:#475569; margin-bottom:0.65rem;">
             Undergraduate Student Enrolment &amp; Advising Tool
           </div>
-          <p style="color:#334155; font-size:0.9rem;">
+          <p style="color:#334155; font-size:0.88rem;">
             Loads <code>CURRENT_ADVISING_CRS.csv</code> locally from your synced UCT OneDrive <code>FEC</code> folder, runs deterministic <code>FECCheck</code> audits, validates 2026 prerequisites &amp; timetable clashes, prints PeopleSoft Provisional Registration PDFs, and prepares POPIA-redacted AI handoffs.
           </p>
         </div>
@@ -35,11 +51,11 @@
       <section class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
         <div>
           <span class="badge green" style="margin-bottom:0.5rem;">UNDERGRADUATE STUDENTS</span>
-          <h2 style="font-size:1.25rem; margin-bottom:0.4rem;">Student Self-Service Planner (<code>student.html</code>)</h2>
-          <div style="font-size:0.85rem; font-weight:600; color:#475569; margin-bottom:0.65rem;">
-            Degree Audit, Prerequisite &amp; Timetable Clash Checker
+          <h2 style="font-size:1.2rem; margin-bottom:0.4rem;">Student Planner (<code>student.html</code>)</h2>
+          <div style="font-size:0.84rem; font-weight:600; color:#475569; margin-bottom:0.65rem;">
+            Self-Service Degree Audit &amp; Clash Checker
           </div>
-          <p style="color:#334155; font-size:0.9rem;">
+          <p style="color:#334155; font-size:0.88rem;">
             Lets EEE students tick completed courses (or paste text from their PeopleSoft unofficial transcript) privately in their browser to check remaining Core &amp; Elective requirements, test 2026 timetable clashes, print an Advisor Prep Sheet, and query a free AI study planner.
           </p>
         </div>

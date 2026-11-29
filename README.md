@@ -30,6 +30,7 @@ In addition to batch simulation, the codebase supports interactive advising acro
 
 ### UNSEAT: 1-Click Browser Advising & Registration Apps (`docs/` — GitHub Pages)
 * **Web Tools Hub** — `https://uct-eee-department.github.io/feccheck/`: Directory page linking all UCT EEE browser tools.
+* **FEC Convenor Review** — `https://uct-eee-department.github.io/feccheck/fec.html`: Single-page high-density pre-FEC progression review with batch cohort triage (`CONT`, `QUAL`, `QUAS`, `SUPP`, `FECP`, `FECR`, `RENN`, AA), stream/code filters, **Previous / Next** (and keyboard arrow) student navigation, inline What-If toggles, and exportable convenor notes.
 * **Staff Advisor App (`UNSEAT`)** — `https://uct-eee-department.github.io/feccheck/unseat.html`: Staff lookup against local OneDrive `CURRENT_ADVISING_CRS.csv` (cached locally in browser `IndexedDB`, never uploaded), deterministic `FECCheck` audit, 2026 timetable & prerequisite verifier, printable PeopleSoft Provisional Registration PDF, and POPIA-redacted AI handoff.
 * **Student Self-Service Planner** — `https://uct-eee-department.github.io/feccheck/student.html`: Student-facing curriculum checklist & PeopleSoft transcript paste-importer with prominent non-official planning disclaimers, live prerequisite & 2026 clash checker, printable Advisor Prep Sheet, and free AI study planner handoff.
 * Powered 100% locally in the browser via Pyodide (WebAssembly Python) using `program_defs.py`, `crs_parser.py`, `fec_check.py`, and `advise_student.py`.

@@ -840,7 +840,8 @@ def build_audit_dict(
             reasons.append(f"rounded GPA {gpa_rounded} currently below HONS threshold (65)")
         hons_status = "Not yet qualified (" + "; ".join(reasons) + ")"
 
-    # Current year registration rows
+    # Current year registration rows (with multi-year attempt counts)
+    prefix_counts = srec["course"].astype(str).str[:7].value_counts().to_dict() if not srec.empty else {}
     curr_courses = []
     for _, r in curr_reg_df.iterrows():
         code = str(r["course"])
@@ -857,12 +858,13 @@ def build_audit_dict(
             st_label = "Failed"
         curr_courses.append({
             "course": code,
-            "title": str(r["coursen"]).strip() or course_titles.get(code, code),
+            "title": str(r["coursen"]).strip() or course_titles.get(code, STATIC_COURSE_TITLES.get(code, code)),
             "cre": float(r["cre"]),
             "crt": float(r["crt"]),
             "perc": perc,
             "symbol": sym,
             "status": st_label,
+            "attempts": int(prefix_counts.get(code[:7], 1)),
         })
 
     # Scenarios summary
@@ -922,8 +924,11 @@ def build_audit_dict(
             "res4022": res4022,
             "actual_pc": pcs["pc"],
             "actual_pmess": pcs["pmess"],
+            "pcsp_pc": pcsp["pc"],
+            "pcsp_pmess": pcsp["pmess"],
             "fec_decision_pc": pcres["pc"],
             "fec_decision_pmess": pcres["pmess"],
+            "suppdecr": float(pcres["suppdecr"]),
             "honours_eligibility": hons_status,
             "N": N,
             "rem_years_np1": (N + 1) - eedur,
@@ -1914,6 +1919,56 @@ def run_student_planner_audit(req_json: str) -> str:
         "candidates": candidates,
         "student_markdown": student_md,
     }))
+
+
+def run_browser_cohort_triage(raw_crs_concat: str, phase: str = "eoy-exam") -> str:
+    """
+    Fast in-browser batch FEC triage over concatenated EEE student CRS blocks.
+    Returns per-student progression codes, pending supps, AA flags, and summary counts
+    so Programme Convenors can filter and step Next/Previous through cohorts rapidly.
+    """
+    if not raw_crs_concat or not raw_crs_concat.strip():
+        return json.dumps({"by_id": {}, "counts": {}})
+
+    with tempfile.NamedTemporaryFile("w", suffix=".csv", encoding="latin-1", delete=False) as tf:
+        tf.write(raw_crs_concat)
+        tmp_name = tf.name
+    try:
+        stinfo, _ = parsecrsinput(tmp_name)
+    finally:
+        if os.path.exists(tmp_name):
+            os.remove(tmp_name)
+
+    feco = FECCheck(stinfo, phase=phase)
+    by_id: Dict[str, Any] = {}
+    counts: Dict[str, int] = {}
+
+    for s in getattr(feco, "stinfo", []):
+        pcres = feco.genfecdecision(s)
+        code = str(pcres["pc"])
+        counts[code] = counts.get(code, 0) + 1
+        cid = str(s["sinfo"][1]).strip().upper()
+        pcs = pcres["pcs"]
+        pcsp = pcres["pcsp"]
+        by_id[cid] = {
+            "pc": code,
+            "actual_pc": str(pcs["pc"]),
+            "pcsp_pc": str(pcsp["pc"]),
+            "pmess": str(pcres["pmess"]),
+            "aa_course": str(pcres["aa_course"] or ""),
+            "suppdes": list(pcres["suppdes"]),
+            "suppdecr": float(pcres["suppdecr"]),
+            "est_ayos": int(pcs["est_ayos"]),
+            "eedur": int(pcs["eedur"]),
+            "nstrikes": int(pcs["nstrikes"]),
+            "totalcr": float(pcs["totalcr"]),
+            "rcurcr": int(pcs["rcurcr"]),
+            "ccrp": float(pcs["ccrp"]),
+            "gpa": round(float(pcs["gpa"]), 2),
+            "hons": str(pcs["hons"] or ""),
+        }
+
+    return json.dumps(_clean_for_json({"by_id": by_id, "counts": counts}))
 
 
 if __name__ == "__main__":

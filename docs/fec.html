@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FEC Convenor Review — UCT Electrical Engineering (FECCheck)</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <style>
+    .sticky-nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-bottom: 3px solid var(--accent);
+      border-radius: 0 0 9px 9px;
+      padding: 0.7rem 1rem;
+      margin-bottom: 1rem;
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
+    }
+    .nav-btn {
+      padding: 0.52rem 1rem;
+      font-size: 0.92rem;
+      font-weight: 700;
+    }
+    .counter-pill {
+      display: inline-block;
+      min-width: 88px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 0.9rem;
+      padding: 0.35rem 0.65rem;
+      background: #f1f5f9;
+      border-radius: 6px;
+      color: var(--accent);
+    }
+    .code-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: 0.55rem;
+    }
+    .filter-chip {
+      padding: 0.22rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .filter-chip.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 1rem;
+      align-items: stretch;
+    }
+    .fec-grid {
+      display: grid;
+      grid-template-columns: 1.12fr 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .hero-grid, .fec-grid { grid-template-columns: 1fr; }
+    }
+    .decision-card {
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem 1rem;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .big-pc {
+      font-size: 1.65rem;
+      font-weight: 800;
+      padding: 0.25rem 0.85rem;
+      border-radius: 7px;
+      letter-spacing: 0.03em;
+    }
+    .vs-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.55rem;
+      margin-top: 0.65rem;
+      font-size: 0.8rem;
+    }
+    .vs-box {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem 0.6rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar no-print" style="background:#1e293b;">
+    <div>
+      <h1>FEC Convenor Progression Review <span style="font-weight:400; font-size:0.95rem; opacity:0.9;">— UCT Electrical Engineering</span></h1>
+      <div class="sub">Single-Screen End-of-Year Progression Audit • Pending Supp/DE Evaluation • Cohort Triage &amp; Rapid Next/Prev Review</div>
+    </div>
+    <div class="status-pills">
+      <a href="./index.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">← All Apps</a>
+      <a href="./unseat.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">UNSEAT Advising</a>
+      <span class="pill warn" id="engineStatus">Loading Python Engine…</span>
+      <span class="pill warn" id="crsPill">No CRS Loaded</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- CRS Loader Bar -->
+    <section class="card no-print" style="padding:0.75rem 1.1rem;">
+      <div class="crs-bar">
+        <div class="crs-info" id="crsSummaryText">
+          <strong>Load CRS CSV:</strong> Select <code>CURRENT_ADVISING_CRS.csv</code> (or the latest pre-FEC CRS dump from <code>EE Department/FEC</code>).
+          Shares local browser cache with UNSEAT—student data never leaves your computer.
+        </div>
+        <div class="controls-row">
+          <input type="file" id="crsFileInput" accept=".csv,.txt" style="display:none;" onchange="handleFilePicked(this.files[0])" />
+          <button class="primary small" onclick="document.getElementById('crsFileInput').click()">Load / Update CRS CSV</button>
+          <button class="secondary small" id="exportDecisionsBtn" onclick="exportConvenorDecisionsCsv()" style="display:none;">Export Convenor Decisions (.csv)</button>
+        </div>
+      </div>
+      <div id="crsWarningBanner" class="banner warn" style="display:none;"></div>
+    </section>
+
+    <!-- Sticky Filter + Prev/Next Bar -->
+    <section class="sticky-nav no-print">
+      <div class="controls-row" style="justify-content:space-between;">
+        <div class="controls-row">
+          <button class="primary nav-btn" id="prevBtn" onclick="stepStudent(-1)" disabled title="Shortcut: Left Arrow key">← Previous</button>
+          <span class="counter-pill" id="posCounter">0 / 0</span>
+          <button class="primary nav-btn" id="nextBtn" onclick="stepStudent(1)" disabled title="Shortcut: Right Arrow key">Next →</button>
+
+          <select id="studentSelect" onchange="onDropdownChanged()" disabled style="min-width:310px; max-width:420px; font-weight:600;">
+            <option value="">-- Load CRS CSV first --</option>
+          </select>
+
+          <input type="text" id="searchInput" placeholder="Search ID or Surname…" oninput="applyFilters(true)" disabled style="min-width:175px;" />
+        </div>
+
+        <div class="controls-row">
+          <label style="font-size:0.82rem; font-weight:600;">Stream:
+            <select id="streamFilter" onchange="applyFilters(false)" disabled>
+              <option value="ALL">All EEE Streams</option>
+              <option value="EE_ALL">Electrical (EB009 + EB809)</option>
+              <option value="ME_ALL">Mechatronics (EB011 + EB811)</option>
+              <option value="EC_ALL">Elec &amp; Comp (EB022 + EB822)</option>
+              <option value="EB009">EB009 Only</option>
+              <option value="EB809">EB809 (ASPECT) Only</option>
+              <option value="EB011">EB011 Only</option>
+              <option value="EB811">EB811 (ASPECT) Only</option>
+              <option value="EB022">EB022 Only</option>
+              <option value="EB822">EB822 (ASPECT) Only</option>
+            </select>
+          </label>
+          <label style="font-size:0.82rem; font-weight:600;">Sort:
+            <select id="sortOrder" onchange="applyFilters(false)" disabled>
+              <option value="ALPHA">Surname (A–Z)</option>
+              <option value="RISK">Priority (RENN/FECR/SUPP first)</option>
+              <option value="AYOS">Year of Study (4 → 1)</option>
+              <option value="GPA_ASC">Lowest GPA First</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="code-pills" id="triageChips">
+        <span style="font-size:0.78rem; color:#475569;">Load a CRS CSV to compute cohort progression counts…</span>
+      </div>
+    </section>
+
+    <div id="auditErrorBanner" class="banner err" style="display:none;"></div>
+
+    <!-- Single-Page High-Density Convenor Dashboard -->
+    <div id="fecDashboard" style="display:none;">
+      <!-- 1. Hero Student Identity & Progression Code Decision -->
+      <section class="card" style="padding:1rem 1.2rem;">
+        <div class="hero-grid">
+          <div id="heroIdentity"></div>
+          <div id="heroDecision"></div>
+        </div>
+        <div id="heroAlerts" style="margin-top:0.65rem;"></div>
+
+        <!-- Convenor Meeting Note & Override Strip -->
+        <div style="margin-top:0.8rem; padding-top:0.75rem; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; gap:0.6rem; align-items:center;">
+          <strong style="font-size:0.84rem; color:#1e293b;">Convenor Decision:</strong>
+          <select id="convCodeSelect" onchange="saveConvenorDecision()" style="font-weight:700;">
+            <option value="">(Unreviewed — Use FECCheck)</option>
+            <option value="AGREE">✓ Confirmed (Agree with FECCheck)</option>
+            <option value="CONT">Override → CONT</option>
+            <option value="SUPP">Override → SUPP</option>
+            <option value="FECP">Override → FECP</option>
+            <option value="FECR">Override → FECR</option>
+            <option value="RENN">Override → RENN</option>
+            <option value="QUAS">Override → QUAS</option>
+            <option value="QUAL">Override → QUAL</option>
+          </select>
+          <input type="text" id="convNoteInput" placeholder="Optional pre-FEC / convenor note for this student (auto-saved locally)…" oninput="saveConvenorDecision()" style="flex:1; min-width:260px;" />
+          <button class="secondary small" id="resetSimBtn" onclick="resetWhatIf()" style="display:none;">Reset What-If Overrides</button>
+        </div>
+      </section>
+
+      <!-- 2. Key Metrics Strip -->
+      <div class="standing-grid" id="metricsStrip" style="margin-top:0; margin-bottom:1rem;"></div>
+
+      <!-- 3. Two-Column Core Evidence -->
+      <div class="fec-grid">
+        <!-- Left: Current Year Courses + Multi-Year Progression History -->
+        <div>
+          <section class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
+              <h2 style="margin:0;" id="currYearHeading">Current Year Courses</h2>
+              <span style="font-size:0.78rem; color:#475569;">Click <em>Sim Pass / Fail</em> to test pending outcomes</span>
+            </div>
+            <div id="currCoursesBox"></div>
+          </section>
+
+          <section class="card">
+            <h2>Yearly Progression &amp; Credit History (<code>ystats</code>)</h2>
+            <div id="ystatsBox"></div>
+          </section>
+        </div>
+
+        <!-- Right: 8 Progression Scenarios + Degree Certification (tcert) -->
+        <div>
+          <section class="card">
+            <h2>Progression Outcomes Across Supp / Pending Scenarios</h2>
+            <div id="scenariosBox"></div>
+          </section>
+
+          <section class="card">
+            <h2>Degree Certification &amp; Missing Requirements (<code>tcert</code>)</h2>
+            <div id="tcertBox"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 4. Collapsible Full Multi-Year Course Transcript -->
+      <section class="card">
+        <details id="fullHistoryDetails">
+          <summary style="cursor:pointer; font-weight:700; color:var(--accent);">
+            Full Multi-Year Course Transcript (<span id="fullCourseCount">0</span> course registrations)
+          </summary>
+          <div id="fullHistoryBox" style="margin-top:0.65rem;"></div>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <script src="./fec.js"></script>
+</body>
+</html>
