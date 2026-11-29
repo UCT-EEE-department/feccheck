@@ -191,10 +191,54 @@ function exportConvenorDecisionsCsv() {
 // ---------------------------------------------------------------------------
 // Boot Pyodide + feccheck Modules
 // ---------------------------------------------------------------------------
+let currentCrsCacheKey = "";
+let triageRunToken = 0;
+
+function loadScriptDynamic(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Failed to load " + src));
+    document.head.appendChild(s);
+  });
+}
+
+async function saveTriageToIdb(cacheKey, byIdObj) {
+  if (!cacheKey) return;
+  try {
+    const db = await openCrsDb();
+    await new Promise((res) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put(byIdObj, "triage_" + cacheKey);
+      tx.oncomplete = () => res();
+      tx.onerror = () => res();
+    });
+  } catch (_) {}
+}
+
+async function loadTriageFromIdb(cacheKey) {
+  if (!cacheKey) return null;
+  try {
+    const db = await openCrsDb();
+    return await new Promise((res) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get("triage_" + cacheKey);
+      req.onsuccess = () => res(req.result || null);
+      req.onerror = () => res(null);
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
 async function initFecEngine() {
   const pill = document.getElementById("engineStatus");
   try {
     pill.textContent = "Starting Python (1/3)…";
+    if (typeof loadPyodide === "undefined") {
+      await loadScriptDynamic("https://unpkg.com/pyodide@0.26.4/pyodide.js");
+    }
     pyodide = await loadPyodide({
       indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"
     });
@@ -204,12 +248,13 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
+    const v = "?v=20261129c";
     const files = [
-      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py", "../program_defs.py"] },
-      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py", "../crs_parser.py"] },
-      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py", "../fec_check.py"] },
-      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py", "../.agents/skills/staffadvisor/scripts/advise_student.py"] },
-      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json", "../timetable_schedule.json"] }
+      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
+      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
+      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py" + v, "../fec_check.py"] },
+      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py" + v, "../.agents/skills/staffadvisor/scripts/advise_student.py"] },
+      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json" + v, "../timetable_schedule.json"] }
     ];
     await Promise.all(files.map(async (f) => {
       const content = await fetchWithFallback(f.urls);
@@ -233,9 +278,11 @@ import advise_student
     pill.textContent = "FECCheck Ready ✓";
     pill.className = "pill ok";
 
-    if (parsedStudents.length > 0) {
-      await computeCohortTriage();
+    // Render currently selected student IMMEDIATELY (~80ms) with zero cohort blocking!
+    if (currentPos >= 0 && currentPos < filteredIndices.length) {
+      await runCurrentStudentAudit();
     }
+    applyFilters(true);
   } catch (err) {
     console.error(err);
     pill.textContent = "Engine Error";
@@ -360,12 +407,10 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   document.getElementById("sortOrder").disabled = false;
   updateExportBtnVisibility();
 
-  triageById = {};
+  currentCrsCacheKey = `${fileName}_${lastModifiedMs || 0}_${parsedStudents.length}`;
+  const cachedTriage = await loadTriageFromIdb(currentCrsCacheKey);
+  triageById = cachedTriage || {};
   applyFilters(false);
-
-  if (pyodideReady && parsedStudents.length > 0) {
-    await computeCohortTriage();
-  }
 }
 
 function handleFilePicked(file) {
@@ -384,18 +429,45 @@ function handleFilePicked(file) {
   reader.readAsText(file, "ISO-8859-1");
 }
 
-async function computeCohortTriage() {
-  const chipsEl = document.getElementById("triageChips");
-  chipsEl.innerHTML = `<span style="font-size:0.8rem; color:#003b5c; font-weight:600;">Computing progression codes across all ${parsedStudents.length} EEE students…</span>`;
-  // Yield one frame so the status text paints immediately
-  await new Promise((r) => setTimeout(r, 30));
+let isScanningStream = false;
+function stopStreamScan() {
+  triageRunToken++;
+  isScanningStream = false;
+  applyFilters(true);
+}
 
-  const concatEee = parsedStudents.map((s) => s.rawBlock).join("\n");
-  pyodide.globals.set("_js_cohort_crs", concatEee);
-  const resJson = await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_cohort_crs, "eoy-exam")`);
-  const res = JSON.parse(resJson);
-  triageById = res.by_id || {};
-  applyFilters(false);
+async function scanSelectedStreamCodes() {
+  if (!pyodideReady || isScanningStream) return;
+  isScanningStream = true;
+  const myToken = ++triageRunToken;
+  const streamVal = document.getElementById("streamFilter").value;
+  const targets = parsedStudents.filter((s) => matchesStream(s.program, streamVal) && !triageById[s.campusId]);
+  const total = targets.length;
+  const CHUNK = 10;
+  const chipsEl = document.getElementById("triageChips");
+
+  for (let start = 0; start < total; start += CHUNK) {
+    if (myToken !== triageRunToken) { isScanningStream = false; return; }
+    const slice = targets.slice(start, start + CHUNK);
+    chipsEl.innerHTML =
+      `<span style="font-size:0.8rem; color:#003b5c; font-weight:600;">Scanning stream codes: ${Math.min(start + CHUNK, total)} / ${total}…</span> ` +
+      `<button class="filter-chip" onclick="stopStreamScan()">Pause</button>`;
+    await new Promise((r) => setTimeout(r, 20));
+    if (myToken !== triageRunToken) { isScanningStream = false; return; }
+
+    const concatChunk = slice.map((s) => s.rawBlock).join("\n");
+    pyodide.globals.set("_js_cohort_crs", concatChunk);
+    const resJson = await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_cohort_crs, "eoy-exam")`);
+    const res = JSON.parse(resJson);
+    triageById = { ...triageById, ...(res.by_id || {}) };
+    populateDropdownOnly();
+  }
+
+  isScanningStream = false;
+  if (myToken === triageRunToken) {
+    await saveTriageToIdb(currentCrsCacheKey, triageById);
+    applyFilters(true);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -427,18 +499,23 @@ function matchesCodeFilter(cid, codeFilter) {
 
 function renderTriageChips(streamMatches) {
   const chipsEl = document.getElementById("triageChips");
-  if (!Object.keys(triageById).length) return;
+  if (!parsedStudents.length) return;
 
+  let uncached = 0;
   const counts = { ALL: streamMatches.length, ATTENTION: 0, RENN: 0, FECR: 0, SUPP: 0, FECP: 0, QUAS: 0, QUAL: 0, CONT: 0, AA: 0, REVIEWED: 0 };
   for (const idx of streamMatches) {
     const cid = parsedStudents[idx].campusId;
     const t = triageById[cid];
     if (convenorDecisions[cid]) counts.REVIEWED++;
-    if (!t) continue;
+    if (!t) { uncached++; continue; }
     counts[t.pc] = (counts[t.pc] || 0) + 1;
     if (["RENN", "FECR", "FECP", "SUPP"].includes(t.pc) || t.aa_course) counts.ATTENTION++;
     if (t.aa_course) counts.AA++;
   }
+
+  const scanBtnHtml = (uncached > 0 && pyodideReady)
+    ? `<button class="filter-chip" style="background:#e0f2fe; border-color:#0284c7; color:#0369a1;" onclick="scanSelectedStreamCodes()">⚡ Compute All Codes in Stream (${uncached} unscanned)</button>`
+    : "";
 
   const defs = [
     ["ALL", `All (${counts.ALL})`],
@@ -454,7 +531,7 @@ function renderTriageChips(streamMatches) {
     ["REVIEWED", `✓ Noted (${counts.REVIEWED})`]
   ];
 
-  chipsEl.innerHTML = defs.map(([key, label]) =>
+  chipsEl.innerHTML = scanBtnHtml + defs.map(([key, label]) =>
     `<button class="filter-chip ${activeCodeFilter === key ? "active" : ""}" onclick="setCodeFilter('${key}')">${escapeHtml(label)}</button>`
   ).join("");
 }
@@ -624,6 +701,30 @@ advise_student.run_browser_audit(
   if (parsed.error) {
     showFecError(parsed.error);
     return;
+  }
+
+  if (!hasSim) {
+    const s = parsed.audit.standing;
+    const p = parsed.audit.profile;
+    triageById[st.campusId] = {
+      pc: s.fec_decision_pc,
+      actual_pc: s.actual_pc,
+      pcsp_pc: s.pcsp_pc,
+      pmess: s.fec_decision_pmess,
+      aa_course: s.aa_course === "None" ? "" : s.aa_course,
+      suppdes: s.outstanding_supps || [],
+      suppdecr: s.suppdecr || 0,
+      est_ayos: p.est_ayos,
+      eedur: p.eedur,
+      nstrikes: p.nstrikes,
+      totalcr: s.totalcr,
+      rcurcr: s.rcurcr,
+      ccrp: s.ccrp,
+      gpa: s.gpa,
+      hons: ""
+    };
+    populateDropdownOnly();
+    saveTriageToIdb(currentCrsCacheKey, triageById);
   }
 
   document.getElementById("fecDashboard").style.display = "block";
@@ -867,8 +968,8 @@ window.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("DOMContentLoaded", async () => {
-  loadConvenorDecisions();
   initFecEngine();
+  try { loadConvenorDecisions(); } catch (_) {}
   const cached = await loadCrsFromIdb();
   if (cached && cached.rawText) {
     await indexCrsForFec(cached.rawText, cached.fileName || "CURRENT_ADVISING_CRS.csv", cached.lastModified);

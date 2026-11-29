@@ -1223,6 +1223,13 @@ class FECCheck:
             # Student already qualifies (or only lacks practical training), no AA needed
             return False, None
 
+        # Exact mathematical fast-path: passing 1 exam course (max <= 24 cr, satisfies at most
+        # 1 core + 1 necore + 1 cecore = 3 tcert rows) cannot qualify a student who is > 36 cr
+        # short of rcurcr or missing > 3 tcert rows.
+        unmet_tcert_rows = int((~qres_baseline['tcert']['Sat']).sum())
+        if (qres_baseline['totalcr'] + 36 < qres_baseline['rcurcr']) or (unmet_tcert_rows > 3):
+            return False, None
+
         # 4. Determine in-progress courses (blank marks and symbols)
         srecr_clean = srec_df['perc'].astype(str).str.strip()
         symbolr_clean = srec_df['symbol'].astype(str).str.strip()
