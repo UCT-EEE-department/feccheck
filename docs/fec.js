@@ -1,9 +1,20 @@
 /* UCT EEE Programme Convenor Pre-FEC Review App (Pyodide + Shared IndexedDB) */
 
 const EEE_PROGS = new Set(["EB009", "EB809", "EB011", "EB811", "EB022", "EB822"]);
+const PROG_GROUPS = {
+  EE: new Set(["EB009", "EB809"]),
+  ME: new Set(["EB011", "EB811"]),
+  EC: new Set(["EB022", "EB822"])
+};
+const PROG_LABELS = {
+  EE: "Electrical (EB009 / EB809)",
+  ME: "Mechatronics (EB011 / EB811)",
+  EC: "Elec & Computer (EB022 / EB822)"
+};
 const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v1";
+const LAST_PROG_KEY = "uct_eee_fec_active_prog";
 
 const RISK_RANK = {
   RENN: 1,
@@ -20,6 +31,8 @@ let pyodide = null;
 let parsedStudents = []; // EEE students extracted from CRS
 let courseTitlesMap = {};
 let triageById = {};     // { [campusId]: { pc, actual_pc, pcsp_pc, pmess, aa_course, suppdes, ... } }
+let triagedProgs = new Set();
+let activeProgramme = "EE"; // "EE" | "ME" | "EC"
 let activeCodeFilter = "ALL";
 let filteredIndices = []; // indices into parsedStudents
 let currentPos = -1;      // index into filteredIndices
@@ -130,17 +143,22 @@ function saveConvenorDecision() {
 }
 
 function updateExportBtnVisibility() {
-  const n = Object.keys(convenorDecisions).length;
+  const progSet = PROG_GROUPS[activeProgramme];
+  const progEntries = Object.entries(convenorDecisions).filter(([, d]) => progSet.has(d.program));
+  const totalAll = Object.keys(convenorDecisions).length;
   const btn = document.getElementById("exportDecisionsBtn");
-  btn.style.display = n > 0 ? "inline-flex" : "none";
-  btn.textContent = `Export Convenor Notes (${n})`;
+  btn.style.display = totalAll > 0 ? "inline-flex" : "none";
+  btn.textContent = `Export ${activeProgramme} Notes (${progEntries.length})`;
 }
 
 function exportConvenorDecisionsCsv() {
+  const progSet = PROG_GROUPS[activeProgramme];
   const rows = [
     ["Campus_ID", "Name", "Program", "FECCheck_Code", "Convenor_Decision", "Note", "Updated_At"]
   ];
-  for (const [cid, d] of Object.entries(convenorDecisions)) {
+  const matching = Object.entries(convenorDecisions).filter(([, d]) => progSet.has(d.program));
+  const source = matching.length > 0 ? matching : Object.entries(convenorDecisions);
+  for (const [cid, d] of source) {
     rows.push([
       cid,
       d.name || "",
@@ -159,7 +177,7 @@ function exportConvenorDecisionsCsv() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `EEE_FEC_Convenor_Decisions_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `EEE_FEC_${activeProgramme}_Decisions_${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -210,7 +228,7 @@ import advise_student
     pill.className = "pill ok";
 
     if (parsedStudents.length > 0) {
-      await computeCohortTriage();
+      await ensureActiveProgrammeTriaged();
     }
   } catch (err) {
     console.error(err);
@@ -332,14 +350,19 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
 
   document.getElementById("searchInput").disabled = false;
   document.getElementById("studentSelect").disabled = false;
-  document.getElementById("streamFilter").disabled = false;
+  document.getElementById("variantFilter").disabled = false;
   document.getElementById("sortOrder").disabled = false;
+  for (const k of ["EE", "ME", "EC"]) {
+    document.getElementById(`progTab_${k}`).disabled = false;
+  }
 
   triageById = {};
+  triagedProgs.clear();
+  updateProgrammeTabCounts();
   applyFilters(false);
 
   if (pyodideReady && parsedStudents.length > 0) {
-    await computeCohortTriage();
+    await ensureActiveProgrammeTriaged();
   }
 }
 
@@ -359,29 +382,68 @@ function handleFilePicked(file) {
   reader.readAsText(file, "ISO-8859-1");
 }
 
-async function computeCohortTriage() {
-  const chipsEl = document.getElementById("triageChips");
-  chipsEl.innerHTML = `<span style="font-size:0.8rem; color:#003b5c; font-weight:600;">Computing progression codes across all ${parsedStudents.length} EEE students…</span>`;
-  // Yield one frame so the status text paints immediately
-  await new Promise((r) => setTimeout(r, 30));
+function updateProgrammeTabCounts() {
+  const specs = [
+    ["EE", "EB009 & EB809"],
+    ["ME", "EB011 & EB811"],
+    ["EC", "EB022 & EB822"]
+  ];
+  for (const [key, codesLabel] of specs) {
+    const set = PROG_GROUPS[key];
+    const n = parsedStudents.filter((s) => set.has(s.program)).length;
+    const sub = document.getElementById(`progCount_${key}`);
+    sub.textContent = parsedStudents.length > 0 ? `${codesLabel} • ${n} students` : codesLabel;
+    document.getElementById(`progTab_${key}`).classList.toggle("active", activeProgramme === key);
+  }
+}
 
-  const concatEee = parsedStudents.map((s) => s.rawBlock).join("\n");
-  pyodide.globals.set("_js_cohort_crs", concatEee);
+async function selectProgramme(progKey) {
+  if (!PROG_GROUPS[progKey]) return;
+  activeProgramme = progKey;
+  activeCodeFilter = "ALL";
+  try { localStorage.setItem(LAST_PROG_KEY, progKey); } catch (_) {}
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set("prog", progKey);
+    window.history.replaceState({}, "", url.toString());
+  } catch (_) {}
+  updateProgrammeTabCounts();
+  updateExportBtnVisibility();
+  await ensureActiveProgrammeTriaged();
+}
+
+async function ensureActiveProgrammeTriaged() {
+  if (!pyodideReady || parsedStudents.length === 0) {
+    applyFilters(false);
+    return;
+  }
+  if (triagedProgs.has(activeProgramme)) {
+    applyFilters(false);
+    return;
+  }
+  const progSet = PROG_GROUPS[activeProgramme];
+  const subset = parsedStudents.filter((s) => progSet.has(s.program));
+  const chipsEl = document.getElementById("triageChips");
+  chipsEl.innerHTML = `<span style="font-size:0.8rem; color:#003b5c; font-weight:600;">Computing progression codes for ${subset.length} ${PROG_LABELS[activeProgramme]} students…</span>`;
+  await new Promise((r) => setTimeout(r, 25));
+
+  const concatBlocks = subset.map((s) => s.rawBlock).join("\n");
+  pyodide.globals.set("_js_cohort_crs", concatBlocks);
   const resJson = await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_cohort_crs, "eoy-exam")`);
   const res = JSON.parse(resJson);
-  triageById = res.by_id || {};
+  triageById = { ...triageById, ...(res.by_id || {}) };
+  triagedProgs.add(activeProgramme);
   applyFilters(false);
 }
 
 // ---------------------------------------------------------------------------
-// Cohort Filtering, Sorting & Next/Previous Navigation
+// Programme-Scoped Filtering, Sorting & Next/Previous Navigation
 // ---------------------------------------------------------------------------
-function matchesStream(prog, filterVal) {
-  if (filterVal === "ALL") return true;
-  if (filterVal === "EE_ALL") return prog === "EB009" || prog === "EB809";
-  if (filterVal === "ME_ALL") return prog === "EB011" || prog === "EB811";
-  if (filterVal === "EC_ALL") return prog === "EB022" || prog === "EB822";
-  return prog === filterVal;
+function matchesActiveProgrammeAndVariant(prog, variantVal) {
+  if (!PROG_GROUPS[activeProgramme].has(prog)) return false;
+  if (variantVal === "MAIN") return prog[2] === "0";
+  if (variantVal === "ASPECT") return prog[2] === "8";
+  return true;
 }
 
 function matchesCodeFilter(cid, codeFilter) {
@@ -441,15 +503,15 @@ function setCodeFilter(key) {
 
 function applyFilters(preserveCurrentIfPossible) {
   const prevStudentIdx = (currentPos >= 0 && currentPos < filteredIndices.length) ? filteredIndices[currentPos] : null;
-  const streamVal = document.getElementById("streamFilter").value;
+  const variantVal = document.getElementById("variantFilter").value;
   const sortVal = document.getElementById("sortOrder").value;
   const q = document.getElementById("searchInput").value.trim().toUpperCase();
 
-  // First filter by stream + search for chip counts
+  // First filter by active programme + variant + search for chip counts
   const streamMatches = [];
   for (let i = 0; i < parsedStudents.length; i++) {
     const s = parsedStudents[i];
-    if (!matchesStream(s.program, streamVal)) continue;
+    if (!matchesActiveProgrammeAndVariant(s.program, variantVal)) continue;
     if (q && !s.campusId.includes(q) && !s.name.toUpperCase().includes(q)) continue;
     streamMatches.push(i);
   }
@@ -842,6 +904,13 @@ window.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const qp = new URLSearchParams(window.location.search).get("prog")?.toUpperCase();
+    const saved = localStorage.getItem(LAST_PROG_KEY);
+    if (qp && PROG_GROUPS[qp]) activeProgramme = qp;
+    else if (saved && PROG_GROUPS[saved]) activeProgramme = saved;
+  } catch (_) {}
+  updateProgrammeTabCounts();
   loadConvenorDecisions();
   initFecEngine();
   const cached = await loadCrsFromIdb();
