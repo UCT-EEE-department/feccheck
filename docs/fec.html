@@ -7,35 +7,6 @@
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
   <style>
-    .prog-tabs {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 0.6rem;
-      margin-bottom: 0.75rem;
-    }
-    .prog-tab {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      padding: 0.65rem 0.95rem;
-      border-radius: 8px;
-      border: 2px solid var(--border);
-      background: #f8fafc;
-      color: var(--text);
-      cursor: pointer;
-      text-align: left;
-    }
-    .prog-tab:hover:not(:disabled) { background: #f1f5f9; }
-    .prog-tab.active {
-      background: var(--accent);
-      color: #fff;
-      border-color: var(--accent);
-    }
-    .prog-tab .pt-title { font-size: 0.95rem; font-weight: 700; }
-    .prog-tab .pt-sub { font-size: 0.76rem; opacity: 0.85; font-weight: 500; margin-top: 0.1rem; }
-    @media (max-width: 760px) {
-      .prog-tabs { grid-template-columns: 1fr; }
-    }
     .sticky-nav {
       position: sticky;
       top: 0;
@@ -156,49 +127,40 @@
         <div class="controls-row">
           <input type="file" id="crsFileInput" accept=".csv,.txt" style="display:none;" onchange="handleFilePicked(this.files[0])" />
           <button class="primary small" onclick="document.getElementById('crsFileInput').click()">Load / Update CRS CSV</button>
-          <button class="secondary small" id="exportDecisionsBtn" onclick="exportConvenorDecisionsCsv()" style="display:none;">Export Convenor Decisions (.csv)</button>
+          <button class="secondary small" id="exportDecisionsBtn" onclick="exportConvenorDecisionsCsv()" disabled>Export Decisions (.csv)</button>
         </div>
       </div>
       <div id="crsWarningBanner" class="banner warn" style="display:none;"></div>
     </section>
 
-    <!-- Sticky Programme Switcher + Filter + Prev/Next Bar -->
+    <!-- Sticky Filter + Prev/Next Bar -->
     <section class="sticky-nav no-print">
-      <!-- Dedicated 3-Programme Selector -->
-      <div class="prog-tabs">
-        <button class="prog-tab active" id="progTab_EE" onclick="selectProgramme('EE')" disabled>
-          <span class="pt-title">Electrical Engineering</span>
-          <span class="pt-sub" id="progCount_EE">EB009 &amp; EB809</span>
-        </button>
-        <button class="prog-tab" id="progTab_ME" onclick="selectProgramme('ME')" disabled>
-          <span class="pt-title">Mechatronics</span>
-          <span class="pt-sub" id="progCount_ME">EB011 &amp; EB811</span>
-        </button>
-        <button class="prog-tab" id="progTab_EC" onclick="selectProgramme('EC')" disabled>
-          <span class="pt-title">Electrical &amp; Computer Eng</span>
-          <span class="pt-sub" id="progCount_EC">EB022 &amp; EB822</span>
-        </button>
-      </div>
-
       <div class="controls-row" style="justify-content:space-between;">
         <div class="controls-row">
           <button class="primary nav-btn" id="prevBtn" onclick="stepStudent(-1)" disabled title="Shortcut: Left Arrow key">← Previous</button>
           <span class="counter-pill" id="posCounter">0 / 0</span>
           <button class="primary nav-btn" id="nextBtn" onclick="stepStudent(1)" disabled title="Shortcut: Right Arrow key">Next →</button>
 
-          <select id="studentSelect" onchange="onDropdownChanged()" disabled style="min-width:300px; max-width:410px; font-weight:600;">
+          <select id="studentSelect" onchange="onDropdownChanged()" disabled style="min-width:310px; max-width:420px; font-weight:600;">
             <option value="">-- Load CRS CSV first --</option>
           </select>
 
-          <input type="text" id="searchInput" placeholder="Search ID or Surname…" oninput="applyFilters(true)" disabled style="min-width:170px;" />
+          <input type="text" id="searchInput" placeholder="Search ID or Surname…" oninput="applyFilters(true)" disabled style="min-width:175px;" />
         </div>
 
         <div class="controls-row">
-          <label style="font-size:0.82rem; font-weight:600;">Variant:
-            <select id="variantFilter" onchange="applyFilters(false)" disabled>
-              <option value="BOTH">Mainstream + ASPECT</option>
-              <option value="MAIN">Mainstream Only (EB0xx)</option>
-              <option value="ASPECT">ASPECT Only (EB8xx)</option>
+          <label style="font-size:0.82rem; font-weight:600;">Stream:
+            <select id="streamFilter" onchange="applyFilters(false)" disabled>
+              <option value="ALL">All EEE Streams</option>
+              <option value="EE_ALL">Electrical (EB009 + EB809)</option>
+              <option value="ME_ALL">Mechatronics (EB011 + EB811)</option>
+              <option value="EC_ALL">Elec &amp; Comp (EB022 + EB822)</option>
+              <option value="EB009">EB009 Only</option>
+              <option value="EB809">EB809 (ASPECT) Only</option>
+              <option value="EB011">EB011 Only</option>
+              <option value="EB811">EB811 (ASPECT) Only</option>
+              <option value="EB022">EB022 Only</option>
+              <option value="EB822">EB822 (ASPECT) Only</option>
             </select>
           </label>
           <label style="font-size:0.82rem; font-weight:600;">Sort:
@@ -213,7 +175,7 @@
       </div>
 
       <div class="code-pills" id="triageChips">
-        <span style="font-size:0.78rem; color:#475569;">Load a CRS CSV to compute programme progression counts…</span>
+        <span style="font-size:0.78rem; color:#475569;">Load a CRS CSV to compute cohort progression counts…</span>
       </div>
     </section>
 
