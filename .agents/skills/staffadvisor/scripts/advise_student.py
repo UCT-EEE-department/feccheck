@@ -1692,7 +1692,7 @@ def run_browser_audit(
 
 
 # ---------------------------------------------------------------------------
-# Student Self-Service Planner Helpers (UNSEAT Student Mode)
+# Student Self-Service Planner Helpers (Browser Student Mode)
 # ---------------------------------------------------------------------------
 
 _YR1_SET = {

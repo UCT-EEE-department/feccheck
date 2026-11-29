@@ -1,4 +1,4 @@
-/* UNSEAT Student Self-Service Degree Audit & Registration Planner (100% Local Pyodide) */
+/* UCT EEE Student Self-Service Degree Audit & Registration Planner (100% Local Pyodide) */
 
 const STORAGE_KEY = "uct_eee_student_planner_v1";
 
