@@ -40,7 +40,7 @@ def clean_year(yr_str):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Query the 2026 EEE Course Timetable Schedule database.",
+        description="Query the 2027 EEE Course Timetable Schedule database.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples of use:
@@ -118,13 +118,14 @@ Examples of use:
     filtered.sort(key=sort_key)
     
     # Print formatted output
-    header = f"{'Program':<8} | {'Year':<8} | {'Sem':<3} | {'Period':<6} | {'Time':<8} | {'Day':<9} | {'Course':<9} | {'Details':<15}"
+    header = f"{'Program':<8} | {'Year':<8} | {'Sem':<3} | {'Period':<6} | {'Time':<8} | {'Day':<9} | {'Course':<9} | {'Type':<9} | {'Details':<15}"
     print(header)
     print("-" * len(header))
     for slot in filtered:
         details_str = slot["details"] or ""
         p_name = slot["program"]
-        print(f"{p_name:<8} | {slot['year']:<8} | {slot['semester']:<3} | {slot['period']:<6} | {slot['time']:<8} | {slot['day']:<9} | {slot['course_code']:<9} | {details_str:<15}")
+        stype = slot.get("slot_type", "lecture")
+        print(f"{p_name:<8} | {slot['year']:<8} | {slot['semester']:<3} | {slot['period']:<6} | {slot['time']:<8} | {slot['day']:<9} | {slot['course_code']:<9} | {stype:<9} | {details_str:<15}")
 
 if __name__ == "__main__":
     main()

@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BACKSEAT — UCT EEE Browser-Assisted Curriculum, Student Enrolment &amp; Advising Tool</title>
-  <link rel="stylesheet" href="./styles.css?v=20261129f" />
+  <link rel="stylesheet" href="./styles.css?v=20261203a" />
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
 <body>
   <header class="topbar no-print">
     <div>
       <h1>BACKSEAT <span style="font-weight:400; font-size:0.95rem; opacity:0.92;">— Browser-Assisted Curriculum, Student Enrolment &amp; Advising Tool</span></h1>
-      <div class="sub">UCT Electrical Engineering • Deterministic <code>FECCheck</code> Audit • 2026 Timetable &amp; Prerequisite Verifier • PeopleSoft Certificate</div>
+      <div class="sub">UCT Electrical Engineering • Deterministic <code>FECCheck</code> Audit • 2027 Timetable &amp; Prerequisite Verifier • PeopleSoft Certificate</div>
     </div>
     <div class="status-pills">
       <a href="./index.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">← All Apps</a>
@@ -134,7 +134,7 @@
             </div>
 
             <div class="card">
-              <h2>2026 Timetable Grid &amp; Clash Check</h2>
+              <h2>2027 Timetable Grid &amp; Clash Check</h2>
               <div id="clashSummaryBanner"></div>
               <h3>Semester 1 (<code>F</code>)</h3>
               <div id="ttSem1"></div>
@@ -154,8 +154,9 @@
             <input type="text" id="advisorEmail" placeholder="Advisor Email (e.g. fred.nicolls@uct.ac.za)" oninput="saveAdvisorMeta(); renderCertificate();" style="min-width:240px;" />
             <label style="font-size:0.84rem;">Reg Year:
               <select id="regYearSelect" onchange="renderCertificate()">
-                <option value="2026">2026</option>
                 <option value="2027" selected>2027</option>
+                <option value="2028">2028</option>
+                <option value="2026">2026</option>
               </select>
             </label>
           </div>
@@ -210,6 +211,6 @@
     </div>
   </main>
 
-  <script src="./app.js?v=20261129f"></script>
+  <script src="./app.js?v=20261203a"></script>
 </body>
 </html>

@@ -115,12 +115,13 @@ async function initEngine() {
     pill.textContent = "Loading FECCheck rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
+    const v = "?v=20261203a";
     const files = [
-      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py", "../program_defs.py"] },
-      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py", "../crs_parser.py"] },
-      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py", "../fec_check.py"] },
-      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py", "../.agents/skills/staffadvisor/scripts/advise_student.py"] },
-      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json", "../timetable_schedule.json"] }
+      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
+      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
+      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py" + v, "../fec_check.py"] },
+      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py" + v, "../.agents/skills/staffadvisor/scripts/advise_student.py"] },
+      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json" + v, "../timetable_schedule.json"] }
     ];
     await Promise.all(files.map(async (f) => {
       const content = await fetchWithFallback(f.urls);
@@ -1009,7 +1010,7 @@ async function copyAiBundle() {
   try {
     if (!staffPromptCache) {
       staffPromptCache = await fetchWithFallback([
-        "./py/uct_ee_staffadvisor.md",
+        "./py/uct_ee_staffadvisor.md?v=20261203a",
         "../uct_ee_staffadvisor.md",
         "https://raw.githubusercontent.com/UCT-EEE-department/feccheck/main/uct_ee_staffadvisor.md"
       ]);
@@ -1018,7 +1019,7 @@ async function copyAiBundle() {
     const payload = [
       staffPromptCache,
       "\n---\n",
-      "Below is the EXACT deterministic FECCheck & 2026 Timetable/Prerequisite audit already computed by `feccheck` (student identity redacted for POPIA). Do NOT recalculate credits from scratch—use these verified figures to advise the staff member:\n",
+      "Below is the EXACT deterministic FECCheck & 2027 Timetable/Prerequisite audit already computed by `feccheck` (student identity redacted for POPIA). Do NOT recalculate credits from scratch—use these verified figures to advise the staff member:\n",
       currentAuditPayload.anonymized_markdown,
       extraQ ? `\n---\n**Specific Advisor Request:** ${extraQ}` : "\n---\nPlease provide concise registration & FEC advising recommendations and flag any required concessions."
     ].join("\n");

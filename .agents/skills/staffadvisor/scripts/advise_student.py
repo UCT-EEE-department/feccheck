@@ -552,10 +552,12 @@ def check_timetable_clashes(proposed_courses: Sequence[str]) -> Dict[str, Any]:
             unlisted.append(c)
 
     return {
+        "timetable_year": 2027,
         "proposed_courses": prop_clean,
         "hard_clashes": hard_clashes,
         "soft_clashes": soft_clashes,
         "unlisted_in_eee_grid": unlisted,
+        "unlisted_courses": unlisted,
         "schedule_slots": schedule_slots,
     }
 
@@ -1194,7 +1196,7 @@ def render_proposal_markdown(pv: Dict[str, Any]) -> str:
     lines.append("")
 
     tt = pv["timetable"]
-    lines.append("### Timetable Clash Check (2026 Grid)")
+    lines.append("### Timetable Clash Check (2027 Grid)")
     if tt["hard_clashes"]:
         lines.append("- **HARD CLASHES (PROHIBITED — Lecture vs Lecture)**:")
         for hc in tt["hard_clashes"]:
@@ -1449,15 +1451,18 @@ STATIC_COURSE_TITLES: Dict[str, str] = {
     "CON2026S": "Project Management",
     "CSC1015F": "Computer Science 1015",
     "CSC1015S": "Computer Science 1015",
+    "CSC1016F": "Computer Science 1016",
     "CSC1016S": "Computer Science 1016",
     "CSC2001F": "Computer Science 2001",
     "CSC2002S": "Computer Science 2002",
+    "CSC2042S": "Computer Science 2042",
     "CSC3002F": "Computer Science 3002",
     "CSC3003S": "Computer Science 3003",
     "CSC3021F": "Concurrent Programming",
     "CSC3022F": "C++ and Machine Learning",
     "CSC3022H": "C++ and Machine Learning",
     "CSC3023F": "Computer Systems",
+    "CSC3042F": "Computer Science 3042",
     "EEE1000X": "Practical Training I",
     "EEE1006F": "Intro Electronic Engineering",
     "EEE1007S": "Intro Electrical Engineering",
@@ -1521,19 +1526,33 @@ STATIC_COURSE_TITLES: Dict[str, str] = {
     "MEC2026S": "Project Management",
     "MEC2045S": "Applied Engineering Mechanics",
     "MEC2047F": "Engineering Dynamics",
+    "MEC2047S": "Engineering Dynamics",
+    "MEC2053F": "Engineering Dynamics",
+    "MEC2053S": "Engineering Dynamics",
     "MEC4063C": "Industrial Ecology",
     "PHY1012F": "Physics A for Engineers",
     "PHY1012S": "Physics A for Engineers",
     "PHY1013F": "Physics B for Engineers",
     "PHY1013S": "Physics B for Engineers",
     "PHY1014F": "Physics A for ASPECT",
+    "PHY1014S": "Physics A for ASPECT",
+    "PHY1015F": "Physics B for ASPECT",
     "PHY1015S": "Physics B for ASPECT",
     "PHY2010S": "Electromagnetism for Engineers",
 }
 
 
+def _active_2027_registration_code(req_code: str, program_code: str) -> Tuple[str, str]:
+    """Map legacy/renumbered curriculum codes to their active 2027 registration codes."""
+    if req_code == "MEC2047F":
+        return "MEC2053F", " (2027 code for MEC2047F)"
+    if req_code == "CSC2002S" and program_code == "EB022":
+        return "CSC2042S", " (2027 EB022 code for CSC2002S)"
+    return req_code, ""
+
+
 def get_catalog_metadata() -> str:
-    """Return JSON catalog of courses, titles, credits, programmes, and 2026 timetable grids for browser UI."""
+    """Return JSON catalog of courses, titles, credits, programmes, and 2027 timetable grids for browser UI."""
     all_courses: Set[str] = set(COURSE_CREDITS.keys())
     for pg in PROGRAM_SPECS:
         for c in pg.get("core", []):
@@ -1558,6 +1577,7 @@ def get_catalog_metadata() -> str:
         for c in sorted(all_courses)
     ]
     return json.dumps({
+        "timetable_year": 2027,
         "courses": catalog,
         "titles": STATIC_COURSE_TITLES,
         "programs": PROG_DESCRIPTIONS,
@@ -1636,45 +1656,53 @@ def run_browser_audit(
             yfdreg=audit["profile"]["first_eee_reg"],
         )
 
-    # Build candidate course suggestions (missing cores + stream electives)
+    # Build candidate course suggestions (missing cores + stream electives, mapped to 2027 offering codes)
+    prog_c = audit["profile"]["program_code"]
     candidates: List[Dict[str, Any]] = []
     seen_cand: Set[str] = set()
     for item in audit["certification"]["outstanding_cores"] + audit["certification"]["active_cores"]:
-        code = item["code"]
-        if code == "COMPSTUD" or code in seen_cand:
+        raw_code = item["code"]
+        if raw_code == "COMPSTUD":
+            continue
+        code, map_note = _active_2027_registration_code(raw_code, prog_c)
+        if code in seen_cand:
             continue
         seen_cand.add(code)
         candidates.append({
             "code": code,
-            "title": titles.get(code, item.get("title", code)),
+            "title": titles.get(code, STATIC_COURSE_TITLES.get(code, item.get("title", code))),
             "credits": COURSE_CREDITS.get(code, 16),
             "category": "Core",
-            "note": item["status"],
+            "note": item["status"] + map_note,
         })
     for grp in audit["certification"]["necore"]:
-        for code in grp["options"]:
-            sat, _ = is_req_token_satisfied(code, passed_codes)
-            if not sat and code not in seen_cand:
-                seen_cand.add(code)
-                candidates.append({
-                    "code": code,
-                    "title": titles.get(code, code),
-                    "credits": COURSE_CREDITS.get(code, 16),
-                    "category": f"Specialist ({grp['id']})",
-                    "note": f"Need {grp['required_count']} from list",
-                })
+        for raw_code in grp["options"]:
+            sat, _ = is_req_token_satisfied(raw_code, passed_codes)
+            if not sat:
+                code, map_note = _active_2027_registration_code(raw_code, prog_c)
+                if code not in seen_cand:
+                    seen_cand.add(code)
+                    candidates.append({
+                        "code": code,
+                        "title": titles.get(code, STATIC_COURSE_TITLES.get(code, code)),
+                        "credits": COURSE_CREDITS.get(code, 16),
+                        "category": f"Specialist ({grp['id']})",
+                        "note": f"Need {grp['required_count']} from list{map_note}",
+                    })
     for grp in audit["certification"]["cecore"]:
-        for code in grp["options"]:
-            sat, _ = is_req_token_satisfied(code, passed_codes)
-            if not sat and code not in seen_cand:
-                seen_cand.add(code)
-                candidates.append({
-                    "code": code,
-                    "title": titles.get(code, code),
-                    "credits": COURSE_CREDITS.get(code, 16),
-                    "category": "Elective (48cr basket)",
-                    "note": f"{grp['earned_credits']:.0f}/{grp['required_credits']} cr earned",
-                })
+        for raw_code in grp["options"]:
+            sat, _ = is_req_token_satisfied(raw_code, passed_codes)
+            if not sat:
+                code, map_note = _active_2027_registration_code(raw_code, prog_c)
+                if code not in seen_cand:
+                    seen_cand.add(code)
+                    candidates.append({
+                        "code": code,
+                        "title": titles.get(code, STATIC_COURSE_TITLES.get(code, code)),
+                        "credits": COURSE_CREDITS.get(code, 16),
+                        "category": "Elective (48cr basket)",
+                        "note": f"{grp['earned_credits']:.0f}/{grp['required_credits']} cr earned{map_note}",
+                    })
 
     # Generate POPIA-anonymised markdown audit for 1-click AI handoff
     anon_copy = json.loads(json.dumps(_clean_for_json(audit)))
@@ -1973,8 +2001,11 @@ def run_student_planner_audit(req_json: str) -> str:
     candidates: List[Dict[str, Any]] = []
     seen_cand: Set[str] = set()
     for item in audit["certification"]["outstanding_cores"] + audit["certification"]["active_cores"]:
-        code = item["code"]
-        if code == "COMPSTUD" or code in seen_cand:
+        raw_code = item["code"]
+        if raw_code == "COMPSTUD":
+            continue
+        code, map_note = _active_2027_registration_code(raw_code, prog)
+        if code in seen_cand:
             continue
         seen_cand.add(code)
         candidates.append({
@@ -1982,32 +2013,36 @@ def run_student_planner_audit(req_json: str) -> str:
             "title": STATIC_COURSE_TITLES.get(code, code),
             "credits": COURSE_CREDITS.get(code, 16),
             "category": "Core",
-            "note": item["status"],
+            "note": item["status"] + map_note,
         })
     for grp in audit["certification"]["necore"]:
-        for code in grp["options"]:
-            sat, _ = is_req_token_satisfied(code, passed_codes)
-            if not sat and code not in seen_cand:
-                seen_cand.add(code)
-                candidates.append({
-                    "code": code,
-                    "title": STATIC_COURSE_TITLES.get(code, code),
-                    "credits": COURSE_CREDITS.get(code, 16),
-                    "category": f"Specialist ({grp['id']})",
-                    "note": f"Need {grp['required_count']} from list",
-                })
+        for raw_code in grp["options"]:
+            sat, _ = is_req_token_satisfied(raw_code, passed_codes)
+            if not sat:
+                code, map_note = _active_2027_registration_code(raw_code, prog)
+                if code not in seen_cand:
+                    seen_cand.add(code)
+                    candidates.append({
+                        "code": code,
+                        "title": STATIC_COURSE_TITLES.get(code, code),
+                        "credits": COURSE_CREDITS.get(code, 16),
+                        "category": f"Specialist ({grp['id']})",
+                        "note": f"Need {grp['required_count']} from list{map_note}",
+                    })
     for grp in audit["certification"]["cecore"]:
-        for code in grp["options"]:
-            sat, _ = is_req_token_satisfied(code, passed_codes)
-            if not sat and code not in seen_cand:
-                seen_cand.add(code)
-                candidates.append({
-                    "code": code,
-                    "title": STATIC_COURSE_TITLES.get(code, code),
-                    "credits": COURSE_CREDITS.get(code, 16),
-                    "category": "Elective (48cr basket)",
-                    "note": f"{grp['earned_credits']:.0f}/{grp['required_credits']} cr earned",
-                })
+        for raw_code in grp["options"]:
+            sat, _ = is_req_token_satisfied(raw_code, passed_codes)
+            if not sat:
+                code, map_note = _active_2027_registration_code(raw_code, prog)
+                if code not in seen_cand:
+                    seen_cand.add(code)
+                    candidates.append({
+                        "code": code,
+                        "title": STATIC_COURSE_TITLES.get(code, code),
+                        "credits": COURSE_CREDITS.get(code, 16),
+                        "category": "Elective (48cr basket)",
+                        "note": f"{grp['earned_credits']:.0f}/{grp['required_credits']} cr earned{map_note}",
+                    })
 
     student_md = render_audit_markdown(audit, student_mode=True)
     return json.dumps(_clean_for_json({

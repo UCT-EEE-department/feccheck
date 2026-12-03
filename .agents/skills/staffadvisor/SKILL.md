@@ -51,7 +51,7 @@ Run [advise_student.py](./scripts/advise_student.py) from the terminal before dr
    python3 .agents/skills/staffadvisor/scripts/advise_student.py --synthetic-json '{"campus_id":"TMP001","name":"Doe, Jane","program":"EB009","gpa":66.5,"courses":[{"course":"MAM1020F","yt":2025,"perc":"70"},{"course":"EEE1008F","yt":2025,"perc":"46S","symbol":"FS"}]}'
    ```
 4. **Validate Proposed Registrations & Simulate Custom What-Ifs**:
-   - Append `--propose EEE3088F,EEE3090F,EEE3091F,EEE3092F` to any student audit (or pass `--passed-list ...` standalone) to check **Prerequisites**, **Corequisites**, **`EEE4022S/F` Capstone constraints**, and **2026 Hard vs Soft (`_P`) Timetable Clashes**.
+   - Append `--propose EEE3088F,EEE3090F,EEE3091F,EEE3092F` to any student audit (or pass `--passed-list ...` standalone) to check **Prerequisites**, **Corequisites**, **`EEE4022S/F` Capstone constraints**, and **2027 Hard vs Soft (`_P`) Timetable Clashes**.
    - Use `--pass-courses CODE1,CODE2:65`, `--fail-courses CODE3`, `--add-courses CODE4`, or `--as-program EB022` (for prospective internal transfers or stream switches).
 5. **Cohort Triage for Advising / FEC Meetings**:
    ```bash
@@ -95,5 +95,5 @@ Follow this 6-step sequence for every student inquiry:
 Read these files only when manual verification or deep rule inspection is needed:
 - [curriculum_and_equivalencies.md](./references/curriculum_and_equivalencies.md) — Core, `necore`, `cecore`, credits, equivalencies, prerequisites, and corequisites from `program_defs.py`.
 - [progression_and_stages.md](./references/progression_and_stages.md) — Annual credit thresholds, `N+1`/`N+2` formulas, Honours, 6 cycle stages, Additional Assessment rules, and CRS symbol parsing from `fec_check.py` & `crs_parser.py`.
-- [timetable_2026.md](./references/timetable_2026.md) — 2026 Semester 1 & 2 timetable grids and Hard vs Soft (`_P`) clash rules.
+- [timetable_2027.md](./references/timetable_2027.md) — 2027 Semester 1 & 2 timetable grids and Hard vs Soft (`_P`) clash rules.
 - [report_template.md](./references/report_template.md) — Standardized Staff Advising Report Markdown template.

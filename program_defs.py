@@ -6,7 +6,58 @@ ME_CODE = 'EB011'
 EE_CODE = 'EB009'
 EC_CODE = 'EB022'
 
-# --- 2026 Core & Electives (Curriculum Year >= 2026) ---
+# --- 2027 Core & Electives (Curriculum Year >= 2027) ---
+ME_CORE_2027 = [
+    'CSC1015F', 'EEE1008F', 'MAM1020F', 'MEC1003F', 'PHY1012F', 
+    'CSC1016S', 'EEE1009S', 'MAM1021S', 'PHY1013S', 'EEE1000X', 
+    'EEE2045F', 'EEE2046F', 'EEE2048S', 'MAM2083F', 'MEC1009F', 
+    'EEE2044S', 'EEE2047S', 'MAM2084S', 'PHY2010S', 
+    'EEE3088F', 'EEE3090F', 'EEE3091F', 'EEE3092F', 'MEC2053F', 
+    'EEE3094S', 'EEE3096S', 'EEE3099S', 'MEC2045S', 'COMPSTUD', 'EEE3000X', 
+    'EEE4113F', 'CML4607F', 'EEE4125C', 'EEE4124C', 'EEE4022S'
+]
+ME_NECORE_2027 = [
+    [2, 'EEE4117F', 'EEE4118F', 'EEE4119F'] 
+]
+ME_CECORE_2027 = [
+    [48, 'EEE4117F', 'EEE4118F', 'EEE4119F', 'EEE4114F', 'EEE4120F', 'HUB4049F']
+]
+
+EE_CORE_2027 = [
+    'CSC1015F', 'EEE1008F', 'MAM1020F', 'MEC1003F', 'PHY1012F', 
+    'CSC1016S', 'EEE1009S', 'MAM1021S', 'PHY1013S', 'EEE1000X', 
+    'EEE2045F', 'EEE2046F', 'EEE2048S', 'MAM2083F', 'MEC1009F', 
+    'EEE2044S', 'EEE2047S', 'MAM2084S', 'PHY2010S', 
+    'EEE3088F', 'EEE3089F', 'EEE3090F', 'EEE3091F', 'EEE3092F', 
+    'EEE3093S', 'EEE3094S', 'EEE3098S', 'EEE3100S', 'COMPSTUD', 'EEE3000X', 
+    'EEE4113F', 'CML4607F', 'EEE4125C', 'EEE4124C', 'EEE4022S'
+]
+EE_NECORE_2027 = [
+    [1, 'EEE4126F', 'EEE4118F', 'EEE4121F']
+]
+EE_CECORE_2027 = [
+    [48, 'EEE4126F', 'EEE4118F', 'EEE4121F', 'EEE4114F', 'EEE4117F', 'HUB4049F']
+]
+
+EC_CORE_2027 = [
+    'CSC1015F', 'EEE1008F', 'MAM1020F', 'MEC1003F', 'PHY1012F', 
+    'CSC1016S', 'EEE1009S', 'MAM1021S', 'PHY1013S', 'EEE1000X', 
+    'EEE2045F', 'EEE2046F', 'EEE2048S', 'MAM2083F', 'MEC1009F', 
+    'EEE2044S', 'EEE2047S', 'MAM2084S', 'PHY2010S', 
+    'CSC2001F', 'EEE3088F', 'EEE3089F', 'EEE3090F', 'EEE3092F', 
+    'EEE3096S', 'EEE3097S', 'COMPSTUD', 'EEE3000X', 
+    'EEE4113F', 'CML4607F', 'EEE4125C', 'EEE4124C', 'EEE4022S'
+]
+EC_NECORE_2027 = [
+    [2, 'CSC2042S', 'EEE3093S', 'EEE3094S'], 
+    [2, 'EEE4114F', 'EEE4118F', 'EEE4120F', 'EEE4121F']
+]
+EC_CECORE_2027 = [
+    [48, 'EEE4114F', 'EEE4118F', 'EEE4120F', 'EEE4121F',
+    'CSC3002F', 'CSC3042F', 'CSC3003S', 'CSC3021F', 'CSC3022F', 'CSC3022H', 'CSC3023F', 'HUB4049F']
+]
+
+# --- 2026 Core & Electives (Curriculum Year == 2026) ---
 ME_CORE_2026 = [
     'CSC1015F', 'EEE1008F', 'MAM1020F', 'MEC1003F', 'PHY1012F', 
     'CSC1016S', 'EEE1009S', 'MAM1021S', 'PHY1013S', 'EEE1000X', 
@@ -128,8 +179,17 @@ PROGRAM_SPECS: List[Dict[str, Any]] = [
     {
         'prog': 'ME', 
         'code': ME_CODE,
-        'start_year': 2026,
+        'start_year': 2027,
         'end_year': 9999,
+        'core': ME_CORE_2027,  
+        'necore': ME_NECORE_2027,  
+        'cecore': ME_CECORE_2027
+    },
+    {
+        'prog': 'ME', 
+        'code': ME_CODE,
+        'start_year': 2026,
+        'end_year': 2026,
         'core': ME_CORE_2026,  
         'necore': ME_NECORE_2026,  
         'cecore': ME_CECORE_2026
@@ -156,8 +216,17 @@ PROGRAM_SPECS: List[Dict[str, Any]] = [
     {
         'prog': 'EE', 
         'code': EE_CODE,
-        'start_year': 2026,
+        'start_year': 2027,
         'end_year': 9999,
+        'core': EE_CORE_2027,  
+        'necore': EE_NECORE_2027,  
+        'cecore': EE_CECORE_2027
+    },
+    {
+        'prog': 'EE', 
+        'code': EE_CODE,
+        'start_year': 2026,
+        'end_year': 2026,
         'core': EE_CORE_2026,  
         'necore': EE_NECORE_2026,  
         'cecore': EE_CECORE_2026
@@ -184,8 +253,17 @@ PROGRAM_SPECS: List[Dict[str, Any]] = [
     {
         'prog': 'EC', 
         'code': EC_CODE,
-        'start_year': 2026,
+        'start_year': 2027,
         'end_year': 9999,
+        'core': EC_CORE_2027,  
+        'necore': EC_NECORE_2027,  
+        'cecore': EC_CECORE_2027
+    },
+    {
+        'prog': 'EC', 
+        'code': EC_CODE,
+        'start_year': 2026,
+        'end_year': 2026,
         'core': EC_CORE_2026,  
         'necore': EC_NECORE_2026,  
         'cecore': EC_CECORE_2026
@@ -224,15 +302,18 @@ COURSE_CREDITS: Dict[str, int] = {
     'CON2026S': 8,
     'CSC1015F': 18,
     'CSC1015S': 18,
+    'CSC1016F': 18,
     'CSC1016S': 18,
     'CSC2001F': 24,
     'CSC2002S': 24,
+    'CSC2042S': 24,
     'CSC3002F': 36,
     'CSC3003S': 36,
     'CSC3021F': 36,
     'CSC3022F': 36,
     'CSC3022H': 36,
     'CSC3023F': 36,
+    'CSC3042F': 36,
     'EEE1000X': 0,
     'EEE1006F': 12,
     'EEE1007S': 12,
@@ -295,10 +376,16 @@ COURSE_CREDITS: Dict[str, int] = {
     'MAM1020S': 18,
     'MAM1021F': 18,
     'MAM1021S': 18,
+    'MAM1023F': 18,
+    'MAM1023S': 18,
+    'MAM1024F': 18,
+    'MAM1024S': 18,
     'MAM2083F': 16,
     'MAM2083S': 16,
     'MAM2084F': 16,
     'MAM2084S': 16,
+    'MAM2085F': 16,
+    'MAM2085S': 16,
     'MEC1003F': 8,
     'MEC1009F': 16,
     'MEC1009S': 16,
@@ -306,11 +393,18 @@ COURSE_CREDITS: Dict[str, int] = {
     'MEC2026S': 8,
     'MEC2045S': 16,
     'MEC2047F': 16,
+    'MEC2047S': 16,
+    'MEC2053F': 16,
+    'MEC2053S': 16,
     'MEC4063C': 8,
     'PHY1012F': 18,
     'PHY1012S': 18,
     'PHY1013F': 18,
     'PHY1013S': 18,
+    'PHY1014F': 18,
+    'PHY1014S': 18,
+    'PHY1015F': 18,
+    'PHY1015S': 18,
     'PHY2010S': 16,
 }
 
@@ -331,6 +425,11 @@ COURSE_EQUIVALENCIES: CourseEquivsList = [
     ['AXL1200S', 'AXL1001S', 'CAS1001S', 'CAS2001S', 'AXL1301S', 'ASL1200S'],
     ['ASL1200S', 'AXL1200S', 'AXL1001S', 'CAS1001S', 'CAS2001S', 'AXL1301S'],
     ['CSC1015F', 'CSC1015S', 'EEE1003W'],
+    ['CSC1016S', 'CSC1016F'],
+    ['CSC2002S', 'CSC2042S'],
+    ['CSC2042S', 'CSC2002S'],
+    ['CSC3002F', 'CSC3042F'],
+    ['CSC3042F', 'CSC3002F'],
     ['CSCxxxxx', 'CSC3022H', 'CSC3023F'],
     ['EEE1005W', 'EEE1004W', ['EEE1006F', 'EEE1007S']],
     ['EEE1007S', 'EEE1009S', 'EEE1005W'],
@@ -359,7 +458,7 @@ COURSE_EQUIVALENCIES: CourseEquivsList = [
     ['EEE3031S', 'EEE3091F'],
     ['MEC2026S', 'MEC2026F', 'CON2026S'],
     ['CON2026S', 'MEC2026S', 'MEC2026F'],
-    ['MEC2023F', 'MEC2023S', 'MEC2047F', 'MEC2047S'],
+    ['MEC2023F', 'MEC2023S', 'MEC2047F', 'MEC2047S', 'MEC2053F', 'MEC2053S'],
     ['EEE2044S', 'EEE2038W'],
     ['EEE2045F', 'EEE2040F'],
     ['EEE2046F', 'EEE2046S'],
@@ -390,7 +489,8 @@ COURSE_EQUIVALENCIES: CourseEquivsList = [
     ['MEC1009F', 'MAM1042S'],
     ['MEC1009F', 'MEC1009S'],
     ['MEC2049F', 'MEC2025F'],
-    ['MEC2047F', 'MEC2023F', 'MEC2023S', 'MEC2047S'],
+    ['MEC2047F', 'MEC2023F', 'MEC2023S', 'MEC2047S', 'MEC2053F', 'MEC2053S'],
+    ['MEC2053F', 'MEC2053S', 'MEC2047F', 'MEC2047S', 'MEC2023F', 'MEC2023S'],
     ['EEE4022S', 'EEE4022F'],
     ['EEE4036C', 'EEE4036A', 'EEE4113C'],
     ['MEC4022Z', 'MEC4044Z', 'MEC4054Z'],
@@ -443,10 +543,10 @@ COURSE_PREREQUISITES: List[List[Union[str, List[str]]]] = [
     # 2026 Core & Service Course Prerequisites (from EEE_cdesc.pdf)
     ['EEE2041F', ['PHY1013', 'PHY1004', 'PHY1032'], ['MAM1021', 'MAM1004', 'MAM1008', 'MAM1000W']],
     ['EEE2042S', ['MAM1021', 'MAM1004', 'MAM1008', 'MAM1000W'], ['PHY1013', 'PHY1004', 'PHY1032'], 'EEE2041F'],
-    ['EEE2044S', ['MAM1020', 'MAM1023'], ['PHY1013', 'PHY1015'], 'EEE1007S'],
-    ['EEE2045F', 'EEE1006F'],
-    ['EEE2046F', 'EEE1006F', 'CSC1015F'],
-    ['EEE2046S', 'EEE1006F', 'CSC1015F'],
+    ['EEE2044S', ['MAM1020', 'MAM1023'], ['PHY1013', 'PHY1015'], 'EEE1009S'],
+    ['EEE2045F', 'EEE1008F'],
+    ['EEE2046F', 'EEE1008F', 'CSC1015F'],
+    ['EEE2046S', 'EEE1008F', 'CSC1015F'],
     ['EEE2047S', ['MAM1021', 'MAM1024']],
     ['EEE2050F', 'CSC1015F', 'EEE2042S'],
     ['EEE3088F', ['EEE2045F', 'EEE2046F', 'EEE2046S']],
@@ -486,9 +586,9 @@ COURSE_COREQUISITES: List[List[Union[str, List[str]]]] = [
     ['EEE4006F', 'EEE4051F']
 ]
 
-# Timetable Semester 1 (slots x days grid)
+# Timetable Semester 1 — 2027 (slots x days grid, including multi-period merged spans)
 TIMETABLE_SEMESTER_1: List[List[List[str]]] = [
-    # Slot 1 (Period 1)
+    # Slot 1 (Period 1 — 08:00)
     [
         ['EEE4117F', 'MAM1020F', 'MAM1023F', 'MAM2083F', 'MAM2085F'],  # Monday
         ['EEE4119F_P', 'EEE4126F', 'MAM1020F', 'MAM1023F', 'MAM2083F', 'MAM2085F'],  # Tuesday
@@ -496,15 +596,15 @@ TIMETABLE_SEMESTER_1: List[List[List[str]]] = [
         ['EEE4126F', 'MAM1020F', 'MAM1023F', 'MAM2083F', 'MAM2085F'],  # Thursday
         ['EEE4117F_P', 'MAM1020F', 'MAM1023F', 'MAM2083F', 'MAM2085F']  # Friday
     ],
-    # Slot 2 (Period 2)
+    # Slot 2 (Period 2 — 09:00)
     [
-        ['CSC2001F', 'CSC3002F', 'PHY1012F'],  # Monday
-        ['CSC2001F', 'CSC3002F', 'PHY1012F'],  # Tuesday
-        ['CSC2001F', 'CSC3002F', 'PHY1012F'],  # Wednesday
-        ['CSC2001F', 'CSC3002F', 'PHY1012F'],  # Thursday
-        ['CSC2001F', 'CSC3002F', 'EEE4126F_P', 'PHY1012F']  # Friday
+        ['CSC2001F', 'CSC3002F', 'EEE4117F', 'MAM1023F', 'MAM2085F', 'PHY1012F'],  # Monday
+        ['CSC2001F', 'CSC3002F', 'EEE4119F_P', 'EEE4126F', 'MAM1023F', 'MAM2085F', 'PHY1012F'],  # Tuesday
+        ['CSC2001F', 'CSC3002F', 'EEE4117F', 'MAM1023F', 'MAM2085F', 'PHY1012F'],  # Wednesday
+        ['CSC2001F', 'CSC3002F', 'EEE4126F', 'MAM1023F', 'MAM2085F', 'PHY1012F'],  # Thursday
+        ['CSC2001F', 'CSC3002F', 'EEE4126F_P', 'MAM1023F', 'MAM2085F', 'PHY1012F']  # Friday
     ],
-    # Slot 3 (Period 3)
+    # Slot 3 (Period 3 — 10:00)
     [
         ['EEE1008F', 'EEE2045F', 'EEE3090F', 'EEE4119F', 'EEE4121F'],  # Monday
         ['EEE2045F_P', 'EEE3088F', 'EEE4118F', 'PHY1014F'],  # Tuesday
@@ -512,23 +612,23 @@ TIMETABLE_SEMESTER_1: List[List[List[str]]] = [
         ['EEE1008F', 'EEE2045F', 'EEE3090F', 'EEE4118F'],  # Thursday
         ['EEE3090F_P', 'EEE3091F', 'EEE4120F', 'PHY1014F']  # Friday
     ],
-    # Slot 4 (Period 4)
+    # Slot 4 (Period 4 — 11:00)
     [
-        [],  # Monday
-        ['CSC1015F_P', 'PHY1014F_P'],  # Tuesday
-        ['PHY1014F_P'],  # Wednesday
-        [],  # Thursday
-        ['PHY1014F_P']  # Friday
+        ['EEE1008F', 'EEE2045F', 'EEE3090F', 'EEE4119F', 'EEE4121F'],  # Monday
+        ['CSC1015F_P', 'EEE2045F_P', 'EEE3088F', 'EEE4118F', 'PHY1014F_P'],  # Tuesday
+        ['EEE2045F_P', 'EEE3091F', 'EEE4119F', 'EEE4121F', 'PHY1014F_P'],  # Wednesday
+        ['EEE1008F', 'EEE2045F', 'EEE3090F', 'EEE4118F'],  # Thursday
+        ['EEE3090F_P', 'EEE3091F', 'EEE4120F', 'PHY1014F_P']  # Friday
     ],
-    # Slot 5 (Period 5)
+    # Slot 5 (Period 5 — 12:00)
     [
-        ['EEE4118F_P', 'MEC1009F', 'MEC2047F'],  # Monday
-        ['CML4607F', 'CSC1015F_P', 'MEC1009F', 'MEC2047F'],  # Tuesday
-        ['CML4607F', 'MEC1009F', 'MEC2047F'],  # Wednesday
-        ['CML4607F', 'MEC1009F', 'MEC2047F', 'PHY1014F'],  # Thursday
-        ['CML4607F']  # Friday
+        ['EEE4118F_P', 'MEC1009F', 'MEC2053F'],  # Monday
+        ['CML4607F', 'CSC1015F_P', 'MEC1009F', 'MEC2053F'],  # Tuesday
+        ['CML4607F', 'MEC1009F', 'MEC2053F'],  # Wednesday
+        ['CML4607F', 'MEC2053F', 'PHY1014F'],  # Thursday
+        ['CML4607F', 'EEE3090F_P', 'MEC1009F']  # Friday
     ],
-    # Slot 6 (Period M)
+    # Slot 6 (Period M — 13:00)
     [
         ['HUB4049F'],  # Monday
         ['HUB4049F'],  # Tuesday
@@ -536,83 +636,83 @@ TIMETABLE_SEMESTER_1: List[List[List[str]]] = [
         [],  # Thursday
         []  # Friday
     ],
-    # Slot 7 (Period 6)
+    # Slot 7 (Period 6 — 14:00)
     [
-        ['EEE1008F_P', 'EEE3089F', 'EEE4120F', 'MEC1003F_P', 'MEC1009F_P', 'MEC2047F_P', 'PHY1014F'],  # Monday
+        ['EEE1008F_P', 'EEE3089F', 'EEE4120F', 'EEE4126F_P', 'MEC1003F_P', 'MEC1009F_P', 'MEC2053F_P', 'PHY1014F'],  # Monday
         ['EEE2046F', 'EEE3092F', 'EEE4114F', 'MAM1020F_P', 'MAM1023F_P', 'MAM2085F_P'],  # Tuesday
-        ['CSC1015F', 'EEE3089F', 'EEE4113F', 'MAM2083F_P', 'PHY1014F_P'],  # Wednesday
+        ['CSC1015F_P', 'EEE3089F', 'EEE4113F_P', 'MAM2083F_P', 'PHY1014F_P'],  # Wednesday
         ['EEE2046F', 'EEE3092F', 'EEE4114F', 'PHY1012F_P', 'PHY1014F_P'],  # Thursday
-        ['CSC2001F_P', 'EEE1008F_P', 'EEE3090F_P', 'EEE4113F_P', 'MEC1003F']  # Friday
+        ['CSC2001F_P', 'EEE1008F_P', 'EEE3090F_P', 'EEE4113F', 'MEC1003F_P']  # Friday
     ],
-    # Slot 8 (Period 7)
+    # Slot 8 (Period 7 — 15:00)
     [
-        [],  # Monday
-        [],  # Tuesday
-        [],  # Wednesday
-        [],  # Thursday
-        []  # Friday
+        ['EEE1008F_P', 'EEE3089F', 'EEE4120F', 'EEE4126F_P', 'MEC1003F_P', 'MEC1009F_P', 'MEC2053F_P', 'PHY1014F'],  # Monday
+        ['EEE2046F', 'EEE3092F', 'EEE4114F', 'MAM1020F_P', 'MAM1023F_P', 'MAM2085F_P'],  # Tuesday
+        ['CSC1015F_P', 'EEE3089F', 'EEE4113F_P', 'MAM2083F_P', 'PHY1014F_P'],  # Wednesday
+        ['EEE2046F', 'EEE3092F', 'EEE4114F', 'PHY1012F_P', 'PHY1014F_P'],  # Thursday
+        ['CSC2001F_P', 'EEE1008F_P', 'EEE3090F_P', 'EEE4113F', 'MEC1003F_P']  # Friday
     ],
-    # Slot 9 (Period 8)
+    # Slot 9 (Period 8 — 16:00)
     [
-        ['EEE3089F_P'],  # Monday
-        ['EEE2046F_P', 'EEE3092F_P', 'EEE4120F_P'],  # Tuesday
-        ['EEE3088F_P'],  # Wednesday
-        ['EEE2046F_P', 'EEE3091F_P', 'EEE4120F_P'],  # Thursday
-        []  # Friday
+        ['EEE1008F_P', 'EEE3089F_P', 'EEE4126F_P', 'MEC1003F_P', 'MEC1009F_P', 'MEC2053F_P'],  # Monday
+        ['EEE2046F_P', 'EEE3092F_P', 'EEE4120F_P', 'MAM1023F_P', 'MAM2085F_P'],  # Tuesday
+        ['EEE3088F_P', 'EEE4113F_P', 'PHY1014F_P'],  # Wednesday
+        ['EEE2046F_P', 'EEE3091F_P', 'EEE4120F_P', 'PHY1012F_P', 'PHY1014F_P'],  # Thursday
+        ['EEE1008F_P', 'EEE3090F_P', 'EEE4113F', 'MEC1003F_P']  # Friday
     ],
-    # Slot 10 (Period 9)
+    # Slot 10 (Period 9 — 17:00)
     [
-        [],  # Monday
-        [],  # Tuesday
-        [],  # Wednesday
-        ['PHY1012F_P'],  # Thursday
-        []  # Friday
+        ['EEE1008F_P', 'EEE3089F_P', 'EEE4126F_P'],  # Monday
+        ['EEE2046F_P', 'EEE3092F_P', 'EEE4120F_P', 'MAM1023F_P'],  # Tuesday
+        ['EEE3088F_P', 'EEE4113F_P'],  # Wednesday
+        ['EEE2046F_P', 'EEE3091F_P', 'EEE4120F_P', 'PHY1012F_P'],  # Thursday
+        ['EEE1008F_P', 'EEE3090F_P', 'EEE4113F']  # Friday
     ]
 ]
 
-# Timetable Semester 2 (slots x days grid)
+# Timetable Semester 2 — 2027 (slots x days grid, including multi-period merged spans)
 TIMETABLE_SEMESTER_2: List[List[List[str]]] = [
-    # Slot 1 (Period 1)
+    # Slot 1 (Period 1 — 08:00)
     [
-        ['MAM1021S', 'MAM1024S'],  # Monday
-        ['MAM1021S', 'MAM1024S', 'MAM2084S'],  # Tuesday
-        ['MAM1021S', 'MAM1024S', 'MAM2084S'],  # Wednesday
-        ['MAM1021S', 'MAM1024S', 'MAM2084S'],  # Thursday
-        ['MAM1021S', 'MAM1024S', 'MAM2084S']  # Friday
+        ['EEE3093S', 'MAM1021S', 'MAM1024S'],  # Monday
+        ['EEE3100S', 'MAM1021S', 'MAM1024S', 'MAM2084S'],  # Tuesday
+        ['EEE3093S', 'MAM1021S', 'MAM1024S', 'MAM2084S'],  # Wednesday
+        ['EEE3100S', 'MAM1021S', 'MAM1024S', 'MAM2084S'],  # Thursday
+        ['EEE3097S', 'EEE3098S', 'MAM1021S', 'MAM1024S', 'MAM2084S']  # Friday
     ],
-    # Slot 2 (Period 2)
+    # Slot 2 (Period 2 — 09:00)
     [
-        ['CSC2002S', 'PHY1013S', 'PHY2010S'],  # Monday
-        ['CSC2002S', 'PHY1013S', 'PHY2010S'],  # Tuesday
-        ['CSC2002S', 'PHY1013S', 'PHY2010S'],  # Wednesday
-        ['CSC2002S', 'PHY1013S', 'PHY2010S'],  # Thursday
-        ['CSC2002S', 'PHY1013S', 'PHY2010S']  # Friday
+        ['CSC2002S', 'EEE3093S', 'MAM1024S', 'PHY1013S', 'PHY2010S'],  # Monday
+        ['CSC2002S', 'EEE3100S', 'MAM1024S', 'PHY1013S', 'PHY2010S'],  # Tuesday
+        ['CSC2002S', 'EEE3093S', 'MAM1024S', 'PHY1013S', 'PHY2010S'],  # Wednesday
+        ['CSC2002S', 'EEE3100S', 'MAM1024S', 'PHY1013S', 'PHY2010S'],  # Thursday
+        ['EEE3097S', 'EEE3098S', 'MAM1024S', 'PHY1013S', 'PHY2010S']  # Friday
     ],
-    # Slot 3 (Period 3)
+    # Slot 3 (Period 3 — 10:00)
+    [
+        ['CSC2042S', 'EEE1009S'],  # Monday
+        ['CSC2042S', 'EEE2044S', 'PHY1015S'],  # Tuesday
+        ['CSC2042S', 'EEE2044S', 'PHY1015S'],  # Wednesday
+        ['CSC2042S', 'EEE1009S', 'EEE2048S'],  # Thursday
+        ['CSC2042S', 'PHY1015S']  # Friday
+    ],
+    # Slot 4 (Period 4 — 11:00)
     [
         ['EEE1009S', 'EEE2047S', 'EEE3094S'],  # Monday
-        ['EEE2044S', 'EEE3096S', 'EEE3100S', 'PHY1015S'],  # Tuesday
-        ['EEE2044S', 'EEE3096S', 'EEE3100S', 'PHY1015S'],  # Wednesday
-        ['EEE1009S', 'EEE2047S', 'EEE3094S'],  # Thursday
-        ['EEE2048S', 'EEE3097S', 'EEE3098S', 'PHY1015S']  # Friday
+        ['EEE2044S', 'PHY1015S_P'],  # Tuesday
+        ['EEE2044S', 'PHY1015S_P'],  # Wednesday
+        ['EEE1009S', 'EEE2048S'],  # Thursday
+        ['EEE2047S', 'EEE3094S', 'PHY1015S_P']  # Friday
     ],
-    # Slot 4 (Period 4)
+    # Slot 5 (Period 5 — 12:00)
     [
-        [],  # Monday
-        ['PHY1015S_P'],  # Tuesday
-        ['PHY1015S_P'],  # Wednesday
-        [],  # Thursday
-        ['PHY1015S_P']  # Friday
-    ],
-    # Slot 5 (Period 5)
-    [
-        [],  # Monday
+        ['EEE2047S', 'EEE3094S'],  # Monday
         ['CSC1016S', 'MEC2045S'],  # Tuesday
         ['MEC2045S'],  # Wednesday
         ['MEC2045S', 'PHY1015S'],  # Thursday
-        []  # Friday
+        ['EEE2047S', 'EEE3094S']  # Friday
     ],
-    # Slot 6 (Period M)
+    # Slot 6 (Period M — 13:00)
     [
         [],  # Monday
         [],  # Tuesday
@@ -620,37 +720,37 @@ TIMETABLE_SEMESTER_2: List[List[List[str]]] = [
         [],  # Thursday
         []  # Friday
     ],
-    # Slot 7 (Period 6)
+    # Slot 7 (Period 6 — 14:00)
     [
-        ['CSC2002S_P', 'EEE1009S_P', 'EEE2044S_P', 'MEC2045S_P', 'PHY1015S'],  # Monday
-        ['EEE3093S', 'EEE4125C', 'MAM1021S_P', 'MAM1024S_P', 'MAM2084S_P'],  # Tuesday
-        ['CSC1016S_P', 'EEE3094S_P', 'PHY1015S_P'],  # Wednesday
-        ['EEE3093S', 'EEE3099S', 'EEE4125C', 'PHY1013S_P', 'PHY1015S_P'],  # Thursday
-        ['EEE1009S_P', 'EEE3096S_P', 'PHY2010S_P']  # Friday
+        ['CSC2002S_P', 'EEE1009S_P', 'MEC2045S_P', 'PHY1015S'],  # Monday
+        ['EEE3096S', 'EEE4125C', 'MAM1021S_P', 'MAM1024S_P', 'MAM2084S_P'],  # Tuesday
+        ['CSC1016S_P', 'EEE3096S', 'PHY1015S_P'],  # Wednesday
+        ['CSC1016S_P', 'EEE3096S_P', 'EEE4125C', 'PHY1013S_P', 'PHY1015S_P'],  # Thursday
+        ['CSC2042S_P', 'EEE1009S_P', 'PHY2010S_P']  # Friday
     ],
-    # Slot 8 (Period 7)
+    # Slot 8 (Period 7 — 15:00)
     [
-        [],  # Monday
-        [],  # Tuesday
-        [],  # Wednesday
-        [],  # Thursday
-        []  # Friday
+        ['CSC2002S_P', 'EEE1009S_P', 'MEC2045S_P', 'PHY1015S'],  # Monday
+        ['EEE3096S', 'EEE4125C', 'MAM1021S_P', 'MAM1024S_P', 'MAM2084S_P'],  # Tuesday
+        ['CSC1016S_P', 'EEE3096S', 'PHY1015S_P'],  # Wednesday
+        ['CSC1016S_P', 'EEE3096S_P', 'EEE4125C', 'PHY1013S_P', 'PHY1015S_P'],  # Thursday
+        ['CSC2042S_P', 'EEE1009S_P', 'PHY2010S_P']  # Friday
     ],
-    # Slot 9 (Period 8)
+    # Slot 9 (Period 8 — 16:00)
     [
-        [],  # Monday
-        ['EEE3093S_P'],  # Tuesday
-        [],  # Wednesday
-        ['EEE3100S_P'],  # Thursday
-        []  # Friday
+        ['EEE1009S_P', 'EEE2047S_P', 'EEE3094S_P'],  # Monday
+        ['EEE3093S_P', 'EEE3099S', 'MAM1024S_P'],  # Tuesday
+        ['PHY1015S_P'],  # Wednesday
+        ['EEE2044S_P', 'EEE3100S_P', 'PHY1013S_P', 'PHY1015S_P'],  # Thursday
+        ['CSC2042S_P', 'EEE1009S_P', 'PHY2010S_P']  # Friday
     ],
-    # Slot 10 (Period 9)
+    # Slot 10 (Period 9 — 17:00)
     [
-        [],  # Monday
-        [],  # Tuesday
+        ['EEE1009S_P', 'EEE2047S_P', 'EEE3094S_P'],  # Monday
+        ['EEE3093S_P', 'EEE3099S'],  # Tuesday
         [],  # Wednesday
-        [],  # Thursday
-        []  # Friday
+        ['EEE2044S_P', 'EEE3100S_P'],  # Thursday
+        ['CSC2042S_P', 'EEE1009S_P', 'PHY2010S_P']  # Friday
     ]
 ]
 

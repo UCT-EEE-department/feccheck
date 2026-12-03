@@ -572,7 +572,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261129f";
+    const v = "?v=20261203a";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -871,7 +871,7 @@ function updateProcessAllBtn(progressText) {
 
 function ensureFecWorker() {
   if (fecWorker) return fecWorker;
-  fecWorker = new Worker("./fec-worker.js?v=20261129f");
+  fecWorker = new Worker("./fec-worker.js?v=20261203a");
   fecWorker.onmessage = async (ev) => {
     const msg = ev.data || {};
     if (msg.runId !== triageRunToken) return;

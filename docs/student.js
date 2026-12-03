@@ -94,12 +94,13 @@ async function initStudentEngine() {
     pill.textContent = "Loading EEE Rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
+    const v = "?v=20261203a";
     const files = [
-      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py", "../program_defs.py"] },
-      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py", "../crs_parser.py"] },
-      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py", "../fec_check.py"] },
-      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py", "../.agents/skills/staffadvisor/scripts/advise_student.py"] },
-      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json", "../timetable_schedule.json"] }
+      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
+      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
+      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py" + v, "../fec_check.py"] },
+      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py" + v, "../.agents/skills/staffadvisor/scripts/advise_student.py"] },
+      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json" + v, "../timetable_schedule.json"] }
     ];
     await Promise.all(files.map(async (f) => {
       const content = await fetchWithFallback(f.urls);
@@ -302,11 +303,11 @@ advise_student.parse_pasted_student_text(_js_paste_txt, _js_def_prog, int(_js_de
   }
 
   document.getElementById("stuProgSelect").value = res.program;
-  const startStr = String(Math.max(2020, Math.min(2026, res.first_eee_reg)));
+  const startStr = String(Math.max(2020, Math.min(2027, res.first_eee_reg)));
   if ([...document.getElementById("stuStartYr").options].some((o) => o.value === startStr)) {
     document.getElementById("stuStartYr").value = startStr;
   }
-  document.getElementById("stuCurrYr").value = res.current_year >= 2026 ? "2026" : "2025";
+  document.getElementById("stuCurrYr").value = res.current_year >= 2027 ? "2027" : (res.current_year >= 2026 ? "2026" : "2025");
   document.getElementById("stuGpaInput").value = String(res.gpa);
 
   courseState = {};
@@ -766,7 +767,7 @@ async function copyStudentAiPrompt() {
   try {
     if (!studentPromptCache) {
       studentPromptCache = await fetchWithFallback([
-        "./py/uct_ee_studentadvisor.md",
+        "./py/uct_ee_studentadvisor.md?v=20261203a",
         "../uct_ee_studentadvisor.md",
         "https://raw.githubusercontent.com/UCT-EEE-department/feccheck/main/uct_ee_studentadvisor.md"
       ]);

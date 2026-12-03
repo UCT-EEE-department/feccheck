@@ -3,7 +3,7 @@ name: studentadvisor
 description: >-
   Advises UCT Electrical Engineering (EEE) undergraduate students directly on
   their academic standing, degree audit (core, necore, cecore, equivalencies),
-  upcoming course registration, prerequisites, 2026 timetable clashes, Honours
+  upcoming course registration, prerequisites, 2027 timetable clashes, Honours
   eligibility, Additional Assessment rules, and What-If scenarios in supportive
   second-person language ("you") with mandatory non-official disclaimers and
   single-student privacy guardrails. Use when a student asks about their own
@@ -30,7 +30,7 @@ Always verify credit totals, equivalencies, prerequisites, and timetable clashes
 
 | Asset | Path | Purpose |
 |---|---|---|
-| **Student Advising CLI** | [advise_student.py](./scripts/advise_student.py) | Runs `FECCheck` in `--student-mode` (privacy-locked) on a pasted CRS transcript, synthetic JSON course list, or single Campus ID, plus prerequisite & 2026 timetable clash checks. |
+| **Student Advising CLI** | [advise_student.py](./scripts/advise_student.py) | Runs `FECCheck` in `--student-mode` (privacy-locked) on a pasted CRS transcript, synthetic JSON course list, or single Campus ID, plus prerequisite & 2027 timetable clash checks. |
 | **Timetable Explorer** | [query_timetable.py](../../../query_timetable.py) | Queries `timetable_schedule.json` by `--program`, `--year`, `--semester`, `--day`, `--period`, or `--course` to find clash-free options. |
 | **EBE EEE Handbooks** | `../../../handbook/EEE_2018.pdf` … `EEE_2026.pdf`, `EEE_cdesc.pdf` | Official UCT EBE EEE handbook extracts and course descriptions (`EEE_cdesc.pdf`) for DP rules, syllabus overviews, and concession rules. |
 
@@ -85,4 +85,4 @@ Run [advise_student.py](./scripts/advise_student.py) (`--student-mode` is enable
 - [report_template.md](./references/report_template.md) — Mandatory disclaimer and student-facing ("you/your") Markdown report format.
 - [curriculum_and_equivalencies.md](./references/curriculum_and_equivalencies.md) — Core, `necore`, `cecore`, credits, equivalencies, prerequisites, and corequisites.
 - [progression_and_stages.md](./references/progression_and_stages.md) — Progression thresholds, `N+1`/`N+2`, Honours, Additional Assessment, and CRS symbol meanings.
-- [timetable_2026.md](./references/timetable_2026.md) — 2026 Semester 1 & 2 timetable grids and Hard vs Soft (`_P`) clash rules.
+- [timetable_2027.md](./references/timetable_2027.md) — 2027 Semester 1 & 2 timetable grids and Hard vs Soft (`_P`) clash rules.

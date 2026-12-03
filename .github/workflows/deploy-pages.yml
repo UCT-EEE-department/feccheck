@@ -40,6 +40,10 @@ jobs:
 
           meta = json.loads(advise_student.get_catalog_metadata())
           assert len(meta["courses"]) > 30, "Expected course catalog"
+          assert meta["timetable_year"] == 2027
+          tt_27 = advise_student.check_timetable_clashes(["MEC2053F", "CSC2042S", "EEE2048S"])
+          assert tt_27["unlisted_courses"] == [], tt_27["unlisted_courses"]
+          assert tt_27["hard_clashes"] == [], tt_27["hard_clashes"]
 
           synthetic_crs = "\n".join([
               "DOE,JANE,ABCDEF001,1234567,EB009",

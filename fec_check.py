@@ -940,7 +940,9 @@ class FECCheck:
         ccyfailed = srec_df[pip_failed]['course'].tolist()
         
         # Determine curriculum version applied and across-variant registrations
-        if yfdreg >= 2026:
+        if yfdreg >= 2027:
+            cur_label = "2027 spec"
+        elif yfdreg == 2026:
             cur_label = "2026 spec"
         elif yfdreg == 2025:
             cur_label = "2025 spec"
