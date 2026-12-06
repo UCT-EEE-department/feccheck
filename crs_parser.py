@@ -60,6 +60,12 @@ def parsecrsinput(
             line_reader = csv.reader(f_obj, delimiter=delim, quotechar='"')
             row = next(line_reader)
 
+            if len(row) >= 1 and row[0].strip().startswith('Leave of Absence'):
+                if stinfo_curr:
+                    leav_msg = ' '.join(x.strip() for x in row if x.strip())
+                    stinfo_curr['leavmess'] = leav_msg
+                continue
+
             if len(row)<=2:  continue
 
             if re.match(r'[A-Z]{6}[0-9]{3}$', row[2]):
@@ -75,7 +81,6 @@ def parsecrsinput(
                 current_srec_data = []
                 sreco = []
                 in_record = True
-                leavmess = ''
 
             if in_record is False:  continue
 

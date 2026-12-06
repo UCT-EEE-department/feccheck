@@ -17,13 +17,43 @@ InputType = Union[str, List[StudentInfo]]
 
 EEE_PROGS = {'EB009', 'EB809', 'EB011', 'EB811', 'EB022', 'EB822'}
 
+# Combined ODR academic/disciplinary standing codes when DJPP is on the current CRS row
+DJPP_CODE_MAP = {
+    'CONT': 'DJPC',
+    'FECR': 'DJCR',
+    'FECC': 'DJPF',
+    'FECF': 'DJPM',
+    'FECP': 'DJPB',
+    'POTA': 'DJPH',
+    'POTS': 'DJPJ',
+    'QUAL': 'DJPQ',
+    'QUAS': 'DJQS',
+    'RENN': 'DJPR',
+    'SUPP': 'DJPS',
+    'LEAV': 'DJPL',
+}
+
+def is_completed_record(record: Dict[str, Any]) -> bool:
+    """Return True if the CRS record is already marked Completed (this Term) with QUAL standing."""
+    sinfo = record.get('sinfo') or []
+    status_tag = str(sinfo[9]).strip().lower() if len(sinfo) > 9 else ''
+    if 'completed' not in status_tag:
+        return False
+    ys = record.get('ystats')
+    if ys is None or ys.empty:
+        return False
+    last_pcode = str(ys.iloc[-1].get('pcode', '')).strip().upper()
+    return last_pcode == 'QUAL'
+
 class FECCheck:
-    def __init__(self, data_or_fname: InputType, ufname: Optional[str] = None, phase: str = 'eoy-exam'):
+    def __init__(self, data_or_fname: InputType, ufname: Optional[str] = None, phase: str = 'eoy-exam', include_completed: bool = False):
         """
         FECCHECK: Construct FEC check object.
         Initializes the programme definitions and filters student records.
         """
         self.phase = phase
+        self.include_completed = include_completed
+        self.completed_excluded = 0
         self.pdefs: Dict[str, Any] = {}
         stinfo: List[Dict[str, Any]] = []
 
@@ -44,6 +74,17 @@ class FECCheck:
         # Filter students whose current academic program (sinfo[3]) is in EEE
         eeflag = [s['sinfo'][3] in EEE_PROGS for s in stinfo]
         stinfo = [stinfo[i] for i, flag in enumerate(eeflag) if flag]
+
+        # Exclude already-graduated "Completed (this Term)" QUAL records from active FEC cohorts unless requested
+        if not include_completed:
+            active_stinfo = []
+            for s in stinfo:
+                if is_completed_record(s):
+                    self.completed_excluded += 1
+                else:
+                    active_stinfo.append(s)
+            stinfo = active_stinfo
+
         self.stinfo = stinfo
         if not self.stinfo:  return
 
@@ -648,7 +689,7 @@ class FECCheck:
         ystats_df: pd.DataFrame = strec.get('ystats')
         if ystats_df is None or ystats_df.empty: return 0
         
-        STRIKE_CODES = {'FECR', 'RACC', 'RENN'}
+        STRIKE_CODES = {'FECR', 'RACC', 'RENN', 'LECR', 'LRCC', 'LRNN', 'DJCR', 'DJPN', 'DJPR', 'RUSR'}
         
         ia = ystats_df['preg'].isin(EEE_PROGS)
         
@@ -977,6 +1018,12 @@ class FECCheck:
                             av_matches.append(f"{req} satisfied by {satev}")
             if av_matches:
                 comments_list.append("Across-variant: " + "; ".join(av_matches))
+
+        last_pcode = str(ystats_df.iloc[-1].get('pcode', '')).strip().upper() if (ystats_df is not None and not ystats_df.empty) else ''
+        djpp_flag = (last_pcode == 'DJPP') or last_pcode.startswith('DJP')
+        odr_pc = DJPP_CODE_MAP.get(pc, pc) if djpp_flag else pc
+        if djpp_flag:
+            comments_list.append(f"DJPP on CRS: report combined ODR code {odr_pc} (DJPP/{pc}) — do not overwrite DJPP with plain {pc}")
                 
         comments_str = ". ".join(comments_list)
         
@@ -984,6 +1031,7 @@ class FECCheck:
         pcs = {
             'qualf': qualf, 'hons': hons,
             'pc': pc, 'pmess': pmess,
+            'djpp_flag': djpp_flag, 'odr_pc': odr_pc,
             'aspect': aspect, 'tfer': tfer,
             'nstrikes': nstrikes, 'yfreg': yfreg, 'yfdreg': yfdreg, 'ubdreg': ubdreg,
             'ssreg': ssreg, 'leavf': leavf,
@@ -1161,8 +1209,13 @@ class FECCheck:
         elif midyear_aa_course:
             aa_course = f"{midyear_aa_course} (S1)"
         
+        djpp_flag = bool(pcs.get('djpp_flag', False))
+        odr_pc = DJPP_CODE_MAP.get(pc, pc) if djpp_flag else pc
+
         pcres = {
             'pc': pc,
+            'odr_pc': odr_pc,
+            'djpp_flag': djpp_flag,
             'pmess': pmess,
             'suppdes': suppdes,
             'suppdecr': suppdecr,

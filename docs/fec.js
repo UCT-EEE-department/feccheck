@@ -5,7 +5,7 @@ const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
 const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
-const CACHE_SCHEMA_VER = "v2";
+const CACHE_SCHEMA_VER = "v3";
 
 const LENS_INFO = {
   eoy_exam: {
@@ -59,7 +59,8 @@ const REVIEW_PRIORITY = {
   POTS: 6,
   POTA: 7,
   QUAL: 8,
-  CONT: 9
+  LEAV: 9,
+  CONT: 10
 };
 
 let pyodideReady = false;
@@ -104,7 +105,7 @@ function escapeHtml(s) {
 function pcBadgeClass(pc) {
   if (pc === "QUAL" || pc === "FCH" || pc === "HONS") return "blue";
   if (pc === "CONT" || pc === "POTA" || pc === "POTS" || pc === "POTA/POTS") return "green";
-  if (pc === "SUPP" || pc === "FECP" || pc === "QUAS") return "amber";
+  if (pc === "SUPP" || pc === "FECP" || pc === "QUAS" || pc === "LEAV") return "amber";
   return "red";
 }
 
@@ -114,6 +115,9 @@ function actionFraming(pc) {
   }
   if (pc === "QUAL") {
     return { label: "✓ AUTO-CLEAR — Qualifies to Graduate", cardCls: "clear-border", chipCls: "blue" };
+  }
+  if (pc === "LEAV") {
+    return { label: "🏖️ LEAVE OF ABSENCE — Pending / LOA Standing", cardCls: "", chipCls: "amber" };
   }
   if (pc === "SUPP" || pc === "QUAS") {
     return { label: "⏳ CONDITIONAL — Awaiting Pending Supp / DE / Prac", cardCls: "", chipCls: "amber" };
@@ -877,6 +881,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   const allStudents = [];
   const titles = {};
   let current = null;
+  let lastFinalized = null;
   const cidRe = /^[A-Z]{6}[0-9]{3}$/;
   const courseRe = /^[A-Z]{3}[0-9]{4}[A-Z]$/;
 
@@ -893,22 +898,28 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
         if (!current.hasFooter) current.lines.push(",Passed:,,,,");
         allStudents.push(current);
       }
+      lastFinalized = null;
       current = {
         name: `${(row[0] || "").trim()}, ${(row[1] || "").trim()}`,
         campusId: (row[2] || "").trim().toUpperCase(),
         program: (row[4] || "").trim().toUpperCase(),
+        statusTag: (row[10] || "").trim(),
+        lastPcode: "",
         curYr: 0,
         latestYr: 0,
         yrStats: {},
         lines: [rawLine],
         hasFooter: false
       };
+    } else if (!current && lastFinalized && (row[0] || "").trim().startsWith("Leave of Absence")) {
+      lastFinalized.lines.push(rawLine);
     } else if (current) {
       current.lines.push(rawLine);
       if (/^[0-9]{4}$/.test((row[0] || "").trim())) {
         current.curYr = Number(row[0].trim());
         current.latestYr = Math.max(current.latestYr, current.curYr);
         if (row[2]) current.program = row[2].trim().toUpperCase();
+        current.lastPcode = (row[6] || "").trim().toUpperCase();
       }
       for (const base of [1, 8]) {
         if (row.length <= base + 5) continue;
@@ -933,6 +944,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
       if (rawLine.includes("Passed:")) {
         current.hasFooter = true;
         allStudents.push(current);
+        lastFinalized = current;
         current = null;
       }
     }
@@ -943,7 +955,9 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   }
 
   courseTitlesMap = { ...courseTitlesMap, ...titles };
-  const eeeRaw = allStudents.filter((s) => EEE_PROGS.has(s.program));
+  const eeeAll = allStudents.filter((s) => EEE_PROGS.has(s.program));
+  const eeeRaw = eeeAll.filter((s) => !(s.statusTag.toLowerCase().includes("completed") && s.lastPcode === "QUAL"));
+  const completedExcludedCount = eeeAll.length - eeeRaw.length;
   const maxCohortYr = eeeRaw.reduce((mx, s) => Math.max(mx, s.latestYr || 0), 0);
   for (const s of eeeRaw) {
     const st = s.yrStats[maxCohortYr];
@@ -974,7 +988,8 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
 
   document.getElementById("crsSummaryText").innerHTML =
     `<strong>CRS Loaded:</strong> <code>${escapeHtml(fileName)}</code> • File date: <strong>${dateStr}</strong> • ` +
-    `<strong>${parsedStudents.length}</strong> EEE students.`;
+    `<strong>${parsedStudents.length}</strong> active EEE students` +
+    (completedExcludedCount > 0 ? ` (${completedExcludedCount} already <code>Completed (QUAL)</code> excluded).` : `.`);
 
   // Detect academic cycle stage from blank S1 vs S2 ratios
   const seasonBanner = document.getElementById("seasonDetectBanner");
@@ -1241,7 +1256,7 @@ function computeGroupProgress(indices) {
       stats.unrevFecr++;
     } else if (code === "SUPP" || code === "QUAS") {
       stats.unrevSupp++;
-    } else if (["CONT", "QUAL", "POTA", "POTS"].includes(code)) {
+    } else if (["CONT", "QUAL", "POTA", "POTS", "LEAV"].includes(code)) {
       stats.unrevClear++;
     } else {
       stats.unrevFecr++;
@@ -1464,7 +1479,7 @@ function matchesCodeFilter(cid, codeFilter) {
   if (codeFilter === "UNREVIEWED_RENN") return !decided && code === "RENN";
   if (codeFilter === "UNREVIEWED_FECR_FECP") return !decided && (code === "FECR" || code === "FECP");
   if (codeFilter === "UNREVIEWED_SUPP_QUAS") return !decided && (code === "SUPP" || code === "QUAS");
-  if (codeFilter === "UNREVIEWED_CLEAR") return !decided && ["CONT", "QUAL", "POTA", "POTS"].includes(code);
+  if (codeFilter === "UNREVIEWED_CLEAR") return !decided && ["CONT", "QUAL", "POTA", "POTS", "LEAV"].includes(code);
 
   if (codeFilter === "AUTO_CLEAR") return ["CONT", "POTA", "POTS"].includes(code);
   if (codeFilter === "MUST_REVIEW") return ["RENN", "FECR", "FECP"].includes(code);
@@ -1488,6 +1503,7 @@ function renderTriageChips(streamMatches) {
     RENN: 0,
     FECR: 0,
     FECP: 0,
+    LEAV: 0,
     AA: 0,
     DELTAS: 0,
     REVIEWED: 0
@@ -1518,6 +1534,7 @@ function renderTriageChips(streamMatches) {
     ["RENN", `🔴 Must Review: RENN (${c.RENN})`, "chip-renn"],
     ["FECR", `🟠 Review: FECR (${c.FECR})`, "chip-review"],
     ["FECP", `🟠 Review: FECP (${c.FECP})`, "chip-review"],
+    ...(c.LEAV > 0 ? [["LEAV", `🏖️ LOA: LEAV (${c.LEAV})`, "chip-supp"]] : []),
     ["AA", `★ AA (${c.AA})`, "chip-supp"],
     ...(c.DELTAS > 0 ? [["DELTA_APPLIED", `⚡ ACA52 Deltas (${c.DELTAS})`, ""]] : []),
     ["REVIEWED", `✅ Signed Off (${c.REVIEWED})`, ""]
@@ -1762,6 +1779,8 @@ function renderDashboard(audit, hasSim) {
     ? `<span class="badge red">Prior Strikes: ${p.nstrikes}</span>`
     : `<span class="badge green">0 Prior Strikes</span>`;
   const aspectBadge = p.aspect ? `<span class="badge blue">ASPECT (N=5)</span>` : "";
+  const djppBadge = s.djpp_flag ? `<span class="badge red">⚠️ DJPP Disciplinary → ${escapeHtml(s.odr_pc || "")}</span>` : "";
+  const leavBadge = s.leavf ? `<span class="badge amber">🏖️ On Leave of Absence</span>` : "";
 
   document.getElementById("heroIdentity").innerHTML = `
     <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem; margin-bottom:0.3rem;">
@@ -1770,6 +1789,8 @@ function renderDashboard(audit, hasSim) {
       ${p.empl_id ? `<span style="color:#475569; font-size:0.82rem;">(Empl: ${escapeHtml(p.empl_id)})</span>` : ""}
       ${aspectBadge}
       ${strikeBadge}
+      ${djppBadge}
+      ${leavBadge}
     </div>
     <div style="font-size:0.88rem; color:#334155; line-height:1.6;">
       <strong>${escapeHtml(p.program_code)}</strong> — ${escapeHtml(p.program_name)}<br/>
@@ -1813,6 +1834,11 @@ function renderDashboard(audit, hasSim) {
 
   // Hero callout alerts
   let alerts = "";
+  if (s.djpp_flag) {
+    alerts += `<div class="banner err" style="margin:0.4rem 0;">
+      <strong>⚠️ Disciplinary Hold (<code>DJPP</code> on CRS):</strong> Per ODR standing rules, do <strong>not</strong> overwrite <code>DJPP</code> with plain <code>${escapeHtml(mainPc)}</code> — report combined code <code>${escapeHtml(s.odr_pc || mainPc)}</code> (<code>DJPP/${escapeHtml(mainPc)}</code>).
+    </div>`;
+  }
   if (audit.applied_deltas && audit.applied_deltas.length > 0) {
     const dItems = audit.applied_deltas.map((d) => {
       const docPart = d.doc_status ? ` [${d.doc_status}]` : "";

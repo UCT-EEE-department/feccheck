@@ -1038,6 +1038,9 @@ def build_audit_dict(
             "pcsp_pmess": pcsp["pmess"],
             "fec_decision_pc": pcres["pc"],
             "fec_decision_pmess": pcres["pmess"],
+            "djpp_flag": bool(pcres.get("djpp_flag", False)),
+            "odr_pc": str(pcres.get("odr_pc", pcres["pc"])),
+            "leavf": bool(pcs.get("leavf", False)),
             "suppdecr": float(pcres["suppdecr"]),
             "honours_eligibility": hons_status,
             "N": N,
@@ -1648,7 +1651,7 @@ def run_browser_audit(
             "non_eee_program": orig_prog,
         })
 
-    feco = FECCheck([target], phase=phase)
+    feco = FECCheck([target], phase=phase, include_completed=True)
     if not feco.stinfo:
         return json.dumps({"error": "Student record contains no valid course entries."})
 
@@ -2128,6 +2131,9 @@ def run_browser_cohort_triage(
             "aspect": bool(pcs["aspect"]),
             "ayos_crs": ayos_raw,
             "pc": code,
+            "odr_pc": str(pcres.get("odr_pc", code)),
+            "djpp_flag": bool(pcres.get("djpp_flag", False)),
+            "leavf": bool(pcs.get("leavf", False)),
             "actual_pc": str(pcs["pc"]),
             "pcsp_pc": str(pcsp["pc"]),
             "pmess": str(pcres["pmess"]),
@@ -2152,7 +2158,11 @@ def run_browser_cohort_triage(
             "applied_deltas": list(s.get("applied_deltas", [])),
         }
 
-    return json.dumps(_clean_for_json({"by_id": by_id, "counts": counts}))
+    return json.dumps(_clean_for_json({
+        "by_id": by_id,
+        "counts": counts,
+        "completed_excluded": int(getattr(feco, "completed_excluded", 0)),
+    }))
 
 
 def generate_fec_excel_base64(payload_json: str) -> str:
