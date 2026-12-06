@@ -17,7 +17,8 @@ The codebase is divided into three primary modules:
 2. **`crs_parser.py` (Data Ingestion)**
    - Responsible for parsing the raw multi-line CSV dumps from the university's CRS (Course Record System).
    - Extracts basic student info (`sinfo`), yearly summary statistics (`ystats`), and granular course records (`srec`).
-   - Includes an `apply_update` feature to overlay manual/updated marks from an Excel file (e.g., late results) onto the existing student records before processing.
+   - Includes an `apply_update` / `apply_delta_records` feature to overlay manual/updated ACA52 marks from an Excel file (e.g., `CURRENT_FEC_DELTAS.xlsx`) onto the existing student records before processing, updating `symbol`, `cre`, and `ystats` GPA/credits.
+   - Captures `Leave of Absence as of` lines into `leavmess`.
 
 3. **`program_defs.py` (Curriculum Rules)**
    - Contains the hardcoded curriculum rules for programs: Mechatronics (`EB011`), Electrical (`EB009`), and Electrical and Computer Engineering (`EB022`).
@@ -30,7 +31,7 @@ In addition to batch simulation, the codebase supports interactive advising acro
 
 ### Browser Advising, Registration & FEC Apps (`docs/` — GitHub Pages)
 * **Web Tools Hub** — `https://uct-eee-department.github.io/feccheck/`: Directory page linking all UCT EEE browser tools.
-* **FEC & Curriculum Lifecycle Review** — `https://uct-eee-department.github.io/feccheck/fec.html`: Single-page all-season FEC & curriculum review covering **Nov/Dec End-of-Year Pre-FEC**, **Jan/Feb Post-Supp Final FEC**, **Feb/Mar & Aug Curriculum Cleanup** (`POTA`/`POTS` vs `RENN`/`FECR`), **June/July Mid-Year FEC**, and direct What-If scenario lenses (`Curr`, `PY`, `PS2`, `PsPremB`, `FsPremB`, `FsFrem`), with a live Convenor Grading Progress Dashboard, session recovery, **Previous / Next** navigation, inline course What-If toggles, and formatted multi-sheet **Excel (`.xlsx`)** export.
+* **FEC & Curriculum Lifecycle Review** — `https://uct-eee-department.github.io/feccheck/fec.html`: Single-page all-season FEC & curriculum review covering **Nov/Dec End-of-Year Pre-FEC**, **Jan/Feb Post-Supp Final FEC**, **Feb/Mar & Aug Curriculum Cleanup** (`POTA`/`POTS` vs `RENN`/`FECR`), **June/July Mid-Year FEC**, and direct What-If scenario lenses (`Curr`, `PY`, `PS2`, `PsPremB`, `FsPremB`, `FsFrem`), with a live Convenor Grading Progress Dashboard, session recovery, **ACA52 post-CRS delta overrides** (`CURRENT_FEC_DELTAS.xlsx` + downloadable template), `DJPP` combined ODR code alerts, `LEAV` handling, **Previous / Next** navigation, inline course What-If toggles, and formatted multi-sheet **Excel (`.xlsx`)** export.
 * **Staff Advisor App (`BACKSEAT`)** — `https://uct-eee-department.github.io/feccheck/backseat.html`: Browser-Assisted Curriculum, Student Enrolment & Advising Tool against local OneDrive `CURRENT_ADVISING_CRS.csv` (cached locally in browser `IndexedDB`, never uploaded), deterministic `FECCheck` audit, 2027 timetable & prerequisite verifier, printable PeopleSoft Provisional Registration PDF, and POPIA-redacted AI handoff.
 * **Student Self-Service Planner** — `https://uct-eee-department.github.io/feccheck/student.html`: Student-facing curriculum checklist & PeopleSoft transcript paste-importer with prominent non-official planning disclaimers, live prerequisite & 2027 clash checker, printable Advisor Prep Sheet, and free AI study planner handoff.
 * Powered 100% locally in the browser via Pyodide (WebAssembly Python) using `program_defs.py`, `crs_parser.py`, `fec_check.py`, and `advise_student.py`.
@@ -70,4 +71,4 @@ The simulations generated in the Excel output include:
   - `ystats`: A `pandas.DataFrame` containing yearly aggregations (GPA, Term Credits, Cum Credits).
   - `srec`: A `pandas.DataFrame` detailing every course registration, mark (`perc`), symbol, and credits earned.
 * **Data Modification**: Helper methods in `FECCheck` (like `flagsuppspassed` or `flagpassedwithmark`) create deep copies of a student's `ystats` and `srec` DataFrames, mutate them to simulate outcomes, and recalculate intermediate statistics like Term/Cumulative GPAs.
-* **Dependencies**: Heavy reliance on `pandas` for tabular data manipulation, and `openpyxl`/`xlsxwriter` for formatted Excel reporting with header comments.
+* **Dependencies**: Heavy reliance on `pandas` for tabular data manipulation, and `openpyxl` for formatted Excel reporting with header comments.
