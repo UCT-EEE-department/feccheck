@@ -1695,15 +1695,13 @@ class FECCheck:
         notes_df = pd.DataFrame({'Notes': notes_data})
 
         try:
-            with pd.ExcelWriter(fname, engine='xlsxwriter') as writer:
+            with pd.ExcelWriter(fname, engine='openpyxl') as writer:
                 notes_df.to_excel(writer, sheet_name='Notes', index=False)
                 worksheet = writer.sheets['Notes']
-                
-                # Autofit column width
                 max_len = notes_df['Notes'].astype(str).map(len).max()
                 header_len = len(notes_df.columns[0])
                 final_width = max(max_len, header_len) + 2
-                worksheet.set_column(0, 0, final_width)
+                worksheet.column_dimensions['A'].width = final_width
             print(f"Notes sheet written to {fname}.")
         except Exception as e:
              print(f"Failed to write notes sheet to Excel: {e}")
