@@ -127,6 +127,9 @@ jobs:
           print("Smoke test passed cleanly.")
           EOF
 
+      - name: "Run synthetic CRS format regression tests"
+        run: python3 tests/test_crs_formats.py
+
       - name: "Assemble static _site bundle"
         run: |
           rm -rf _site

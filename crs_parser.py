@@ -49,15 +49,20 @@ def parsecrsinput(
 
     with open(fname, 'r', newline='', encoding=enc) as f:
         for line in f:
+            line = line.lstrip('\ufeff')
+            if line.startswith('ï»¿'):
+                line = line[3:]
             if not line.strip(): continue
 
             cleaned_line = re.sub(r'""(.*?)""', r'"\1"', line)  # double quotes to single
             cleaned_line = cleaned_line.strip().rstrip(';')  # strip trailing semicolon
-            cleaned_line = cleaned_line.strip('"')  # drop leading and trailing double quotes if necessary
+            if cleaned_line.startswith('"') and cleaned_line.endswith('"') and '","' not in cleaned_line:
+                cleaned_line = cleaned_line[1:-1]  # drop whole-line wrapper quotes without eating field-0 quote
             if not cleaned_line:  continue
 
+            row_delim = ';' if (delim == ',' and cleaned_line.count(',') == 0 and cleaned_line.count(';') >= 4) else delim
             f_obj = io.StringIO(cleaned_line)
-            line_reader = csv.reader(f_obj, delimiter=delim, quotechar='"')
+            line_reader = csv.reader(f_obj, delimiter=row_delim, quotechar='"')
             row = next(line_reader)
 
             if len(row) >= 1 and row[0].strip().startswith('Leave of Absence'):
@@ -68,7 +73,16 @@ def parsecrsinput(
 
             if len(row)<=2:  continue
 
-            if re.match(r'[A-Z]{6}[0-9]{3}$', row[2]):
+            cid_re = r'^[A-Z]{6}[0-9]{3}$'
+            if re.match(cid_re, row[1].strip()):
+                row = [row[0].strip()] + row[1:]
+                reccount += 1
+                stinfo_curr = {'sinfo': row}
+                current_ystats_data = []
+                current_srec_data = []
+                sreco = []
+                in_record = True
+            elif re.match(cid_re, row[2].strip()):
                 #print("Located start of record " + row[2])
 
                 # Sometimes the name is split in two?

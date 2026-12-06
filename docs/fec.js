@@ -889,7 +889,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
 
   for (const rawLine of lines) {
     if (!rawLine.trim()) continue;
-    let cleaned = rawLine.replace(/""(.*?)""/g, '"$1"').trim().replace(/;+$/, "");
+    let cleaned = rawLine.replace(/^\uFEFF/, "").replace(/""(.*?)""/g, '"$1"').trim().replace(/;+$/, "");
     if (cleaned.startsWith('"') && cleaned.endsWith('"') && !cleaned.includes('","')) {
       cleaned = cleaned.slice(1, -1);
     }
