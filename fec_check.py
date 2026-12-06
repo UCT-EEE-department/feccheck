@@ -1668,7 +1668,7 @@ class FECCheck:
             
             # Check data length if dataframe is not empty
             if not dataframe.empty:
-                col_max_len = dataframe[column_name].astype(str).map(len).max()
+                col_max_len = dataframe[column_name].map(lambda x: len(str(x)) if pd.notna(x) else 0).max()
                 if pd.notna(col_max_len) and col_max_len > max_length:
                     max_length = int(col_max_len)
 
