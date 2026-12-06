@@ -863,7 +863,7 @@ function parseCsvRow(line) {
   let inQuotes = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (ch === '"') {
+    if (ch === '"' && (inQuotes || cur === "")) {
       if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
       else { inQuotes = !inQuotes; }
     } else if (ch === "," && !inQuotes) {
@@ -889,21 +889,25 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
 
   for (const rawLine of lines) {
     if (!rawLine.trim()) continue;
-    const cleaned = rawLine.replace(/""(.*?)""/g, '"$1"').trim().replace(/;+$/, "").replace(/^"+|"+$/g, "");
+    let cleaned = rawLine.replace(/""(.*?)""/g, '"$1"').trim().replace(/;+$/, "");
+    if (cleaned.startsWith('"') && cleaned.endsWith('"') && !cleaned.includes('","')) {
+      cleaned = cleaned.slice(1, -1);
+    }
     if (!cleaned) continue;
     const row = parseCsvRow(cleaned);
 
-    if (row.length > 2 && cidRe.test((row[2] || "").trim())) {
+    const cidIdx = (row.length > 1 && cidRe.test((row[1] || "").trim())) ? 1 : ((row.length > 2 && cidRe.test((row[2] || "").trim())) ? 2 : -1);
+    if (cidIdx !== -1) {
       if (current) {
         if (!current.hasFooter) current.lines.push(",Passed:,,,,");
         allStudents.push(current);
       }
       lastFinalized = null;
       current = {
-        name: `${(row[0] || "").trim()}, ${(row[1] || "").trim()}`,
-        campusId: (row[2] || "").trim().toUpperCase(),
-        program: (row[4] || "").trim().toUpperCase(),
-        statusTag: (row[10] || "").trim(),
+        name: cidIdx === 1 ? (row[0] || "").trim() : `${(row[0] || "").trim()}, ${(row[1] || "").trim()}`,
+        campusId: (row[cidIdx] || "").trim().toUpperCase(),
+        program: (row[cidIdx + 2] || "").trim().toUpperCase(),
+        statusTag: (row[cidIdx + 8] || "").trim(),
         lastPcode: "",
         curYr: 0,
         latestYr: 0,
@@ -919,7 +923,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
         current.curYr = Number(row[0].trim());
         current.latestYr = Math.max(current.latestYr, current.curYr);
         if (row[2]) current.program = row[2].trim().toUpperCase();
-        current.lastPcode = (row[6] || "").trim().toUpperCase();
+        current.lastPcode = (row[5] || "").trim().toUpperCase();
       }
       for (const base of [1, 8]) {
         if (row.length <= base + 5) continue;
