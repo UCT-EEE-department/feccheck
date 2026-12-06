@@ -67,6 +67,18 @@ let pyodideReady = false;
 let pyodide = null;
 let openpyxlLoaded = false;
 
+async function ensureOpenpyxl() {
+  if (openpyxlLoaded) return;
+  try {
+    await pyodide.loadPackage(["openpyxl"]);
+  } catch (_) {
+    await pyodide.loadPackage(["micropip"]);
+    const micropip = pyodide.pyimport("micropip");
+    await micropip.install("openpyxl");
+  }
+  openpyxlLoaded = true;
+}
+
 let parsedStudents = [];
 let courseTitlesMap = {};
 let triageById = {};
@@ -434,8 +446,7 @@ async function handleRecoverFilePicked(file) {
     }
     if (!openpyxlLoaded) {
       showSessionBanner(`<strong>⏳ Loading Excel reader…</strong> Reading <code>${escapeHtml(fname)}</code>…`);
-      await pyodide.loadPackage(["openpyxl"]);
-      openpyxlLoaded = true;
+      await ensureOpenpyxl();
     }
     const buf = await file.arrayBuffer();
     const bytes = new Uint8Array(buf);
@@ -586,8 +597,7 @@ async function handleDeltaFilePicked(file) {
     }
     if (!openpyxlLoaded && !file.name.toLowerCase().endsWith(".csv")) {
       updateDeltaUiIndicators(`⏳ Loading Excel reader for <code>${escapeHtml(file.name)}</code>…`);
-      await pyodide.loadPackage(["openpyxl"]);
-      openpyxlLoaded = true;
+      await ensureOpenpyxl();
     }
 
     const buf = await file.arrayBuffer();
@@ -676,8 +686,7 @@ async function downloadDeltaTemplate() {
   try {
     if (!openpyxlLoaded) {
       btn.textContent = "⏳ Building…";
-      await pyodide.loadPackage(["openpyxl"]);
-      openpyxlLoaded = true;
+      await ensureOpenpyxl();
     }
     const b64 = await pyodide.runPythonAsync(`advise_student.generate_fec_delta_template_base64()`);
     const binStr = atob(b64);
@@ -734,8 +743,7 @@ async function exportExcelWorkbook() {
 
     if (!openpyxlLoaded) {
       btn.textContent = "⏳ Loading Excel writer…";
-      await pyodide.loadPackage(["openpyxl"]);
-      openpyxlLoaded = true;
+      await ensureOpenpyxl();
     }
 
     btn.textContent = "⏳ Building .xlsx…";
