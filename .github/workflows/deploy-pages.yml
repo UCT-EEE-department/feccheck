@@ -85,11 +85,30 @@ jobs:
           raw_xlsx = base64.b64decode(b64_xlsx)
           assert raw_xlsx[:2] == b"PK", "Expected valid zip/xlsx header"
           wb = openpyxl.load_workbook(io.BytesIO(raw_xlsx))
-          assert wb.sheetnames == ["FEC_Decisions", "All_Stages_&_Scenarios", "Legend_&_2026_Rules"], wb.sheetnames
+          assert wb.sheetnames == ["FEC_Decisions", "All_Stages_&_Scenarios", "Legend_&_2026_Rules", "Applied_ACA52_Deltas"], wb.sheetnames
           rec_res = json.loads(advise_student.parse_fec_excel_decisions(b64_xlsx, "eoy_exam"))
           assert rec_res["imported_count"] == 1
           assert rec_res["decisions"]["eoy_exam::ABCDEF001"]["decision"] == "SUPP"
           assert rec_res["decisions"]["eoy_exam::ABCDEF001"]["note"] == "Check deferred med cert"
+
+          # Verify ACA52 delta template + delta override (46S -> 55 flips SUPP/RENN to passed credits & updates GPA)
+          tpl_b64 = advise_student.generate_fec_delta_template_base64()
+          tpl_parsed = json.loads(advise_student.parse_fec_deltas_base64(tpl_b64, "CURRENT_FEC_DELTAS.xlsx"))
+          assert tpl_parsed["total_overrides"] == 0, "Template example row ABCXYZ001 must be ignored!"
+          wb_d = openpyxl.load_workbook(io.BytesIO(base64.b64decode(tpl_b64)))
+          ws_d = wb_d["ACA52_Updates"]
+          ws_d.append(["1234567", "ABCDEF001", "DOE, JANE", "2260", "1111", "EEE", "1008F", "EB009", "46S", 62, "Signed", "Remark"])
+          buf_d = io.BytesIO()
+          wb_d.save(buf_d)
+          d_parsed = json.loads(advise_student.parse_fec_deltas_base64(base64.b64encode(buf_d.getvalue()).decode("ascii"), "CURRENT_FEC_DELTAS.xlsx"))
+          assert d_parsed["total_overrides"] == 1 and d_parsed["affected_students"] == 1
+          res_with_delta = json.loads(advise_student.run_browser_audit(
+              synthetic_crs,
+              delta_entries=d_parsed["entries"],
+          ))
+          assert len(res_with_delta["audit"]["applied_deltas"]) == 1
+          assert res_with_delta["audit"]["applied_deltas"][0]["new_mark"] == "62"
+          assert res_with_delta["audit"]["standing"]["ccrp"] == 34.0
 
           chk = json.loads(advise_student.get_student_program_checklist("EB022", 2025))
           assert len(chk["groups"]["year1"]) > 5

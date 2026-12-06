@@ -29,7 +29,7 @@ async function ensureWorkerPyodide() {
     await py.loadPackage(["numpy", "pandas"]);
     py.FS.mkdirTree("/app");
 
-    const v = "?v=20261203a";
+    const v = "?v=20261205a";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -68,6 +68,7 @@ self.onmessage = async (ev) => {
     const runId = msg.runId;
     activeRunId = runId;
     const students = msg.students || [];
+    const deltaEntriesJson = msg.deltaEntriesJson || "";
     const total = students.length;
 
     try {
@@ -81,7 +82,8 @@ self.onmessage = async (ev) => {
         const slice = students.slice(start, start + CHUNK);
         const concat = slice.map((s) => s.rawBlock).join("\n");
         py.globals.set("_w_crs", concat);
-        const resJson = await py.runPythonAsync(`advise_student.run_browser_cohort_triage(_w_crs, "eoy-exam")`);
+        py.globals.set("_w_deltas", deltaEntriesJson);
+        const resJson = await py.runPythonAsync(`advise_student.run_browser_cohort_triage(_w_crs, "eoy-exam", _w_deltas)`);
         const res = JSON.parse(resJson);
         if (activeRunId !== runId) return;
 

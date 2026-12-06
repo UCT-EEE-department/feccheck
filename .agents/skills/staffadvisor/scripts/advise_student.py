@@ -52,7 +52,14 @@ if str(FECCHECK_DIR) not in sys.path:
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-from crs_parser import SREC_HEADERS, YSTATS_HEADERS, apply_update, parsecrsinput  # noqa: E402
+from crs_parser import (  # noqa: E402
+    SREC_HEADERS,
+    YSTATS_HEADERS,
+    apply_delta_records,
+    apply_update,
+    parse_delta_dataframe,
+    parsecrsinput,
+)
 from fec_check import EEE_PROGS, FECCheck  # noqa: E402
 from program_defs import (  # noqa: E402
     COURSE_COREQUISITES,
@@ -938,7 +945,11 @@ def build_audit_dict(
             reasons.append(f"rounded GPA {gpa_rounded} currently below HONS threshold (65)")
         hons_status = "Not yet qualified (" + "; ".join(reasons) + ")"
 
-    # Current year registration rows (with multi-year attempt counts)
+    # Current year registration rows (with multi-year attempt counts & ACA52 delta audit info)
+    applied_deltas_list: List[Dict[str, Any]] = list(strec.get("applied_deltas", []))
+    delta_by_course: Dict[str, Dict[str, Any]] = {
+        str(d.get("course", "")).upper(): d for d in applied_deltas_list
+    }
     prefix_counts = srec["course"].astype(str).str[:7].value_counts().to_dict() if not srec.empty else {}
     curr_courses = []
     for _, r in curr_reg_df.iterrows():
@@ -963,6 +974,7 @@ def build_audit_dict(
             "symbol": sym,
             "status": st_label,
             "attempts": int(prefix_counts.get(code[:7], 1)),
+            "delta": delta_by_course.get(code.upper()),
         })
 
     # Scenarios summary
@@ -1063,6 +1075,7 @@ def build_audit_dict(
         "current_year_courses": curr_courses,
         "scenarios": scenarios,
         "lenses": _assemble_lenses(strec, cpcs, pcres),
+        "applied_deltas": applied_deltas_list,
     }
 
     if include_full_history:
@@ -1597,6 +1610,7 @@ def run_browser_audit(
     propose_courses: Optional[List[str]] = None,
     phase: str = "eoy-exam",
     course_titles: Optional[Dict[str, str]] = None,
+    delta_entries: Optional[List[Dict[str, str]]] = None,
 ) -> str:
     """
     Browser/Pyodide entry point: parse a single student's CRS excerpt locally in memory,
@@ -1615,6 +1629,9 @@ def run_browser_audit(
 
     if not records:
         return json.dumps({"error": "Could not parse student CRS record."})
+
+    if delta_entries:
+        records = apply_delta_records(records, delta_entries)
 
     target = apply_custom_overrides(
         records[0],
@@ -1637,6 +1654,7 @@ def run_browser_audit(
 
     titles = course_titles or {}
     strec = feco.stinfo[0]
+    strec["applied_deltas"] = list(records[0].get("applied_deltas", []))
     srecp_df, _ = feco.getsrecp(strec["srec"])
     passed_codes = set(srecp_df["course"].astype(str).tolist())
 
@@ -2053,7 +2071,11 @@ def run_student_planner_audit(req_json: str) -> str:
     }))
 
 
-def run_browser_cohort_triage(raw_crs_concat: str, phase: str = "eoy-exam") -> str:
+def run_browser_cohort_triage(
+    raw_crs_concat: str,
+    phase: str = "eoy-exam",
+    delta_entries_json: str = "",
+) -> str:
     """
     Fast in-browser batch FEC triage over concatenated EEE student CRS blocks.
     Returns per-student progression codes, pending supps, AA flags, and summary counts
@@ -2071,7 +2093,21 @@ def run_browser_cohort_triage(raw_crs_concat: str, phase: str = "eoy-exam") -> s
         if os.path.exists(tmp_name):
             os.remove(tmp_name)
 
+    if delta_entries_json and delta_entries_json.strip():
+        try:
+            d_entries = json.loads(delta_entries_json)
+            if isinstance(d_entries, list) and d_entries:
+                stinfo = apply_delta_records(stinfo, d_entries)
+        except Exception:
+            pass
+
+    deltas_by_cid = {
+        str(r["sinfo"][1]).strip().upper(): list(r.get("applied_deltas", []))
+        for r in stinfo if r.get("applied_deltas")
+    }
     feco = FECCheck(stinfo, phase=phase)
+    for s in getattr(feco, "stinfo", []):
+        s["applied_deltas"] = deltas_by_cid.get(str(s["sinfo"][1]).strip().upper(), [])
     by_id: Dict[str, Any] = {}
     counts: Dict[str, int] = {}
 
@@ -2113,6 +2149,7 @@ def run_browser_cohort_triage(raw_crs_concat: str, phase: str = "eoy-exam") -> s
             "hons": str(pcs["hons"] or ""),
             "comments": str(pcs.get("comments", "")),
             "lenses": lenses,
+            "applied_deltas": list(s.get("applied_deltas", [])),
         }
 
     return json.dumps(_clean_for_json({"by_id": by_id, "counts": counts}))
@@ -2200,6 +2237,7 @@ def generate_fec_excel_base64(payload_json: str) -> str:
         ("N+1_Cr_Per_Yr", "Credits/year needed to finish within N+1 years"),
         ("N+2_Cr_Per_Yr", "Credits/year needed to finish within N+2 years"),
         ("Convenor_Note", "Notes recorded by Programme Convenor"),
+        ("ACA52_Deltas_Applied", "Post-CRS mark overrides applied from Verona's ACA52 / FEC delta workbook"),
         ("Spec_&_Equivs", "Curriculum year spec and matched course equivalencies"),
     ]
 
@@ -2254,6 +2292,10 @@ def generate_fec_excel_base64(payload_json: str) -> str:
             ("Past N+1" if (isinstance(np1, (int, float)) and np1 >= 9000) else np1),
             ("Past N+2" if (isinstance(np2, (int, float)) and np2 >= 9000) else np2),
             r.get("note", ""),
+            "; ".join(
+                f"{d.get('course')}: {d.get('crs_before')}->{d.get('new_mark')}"
+                for d in (t.get("applied_deltas") or [])
+            ),
             t.get("comments", ""),
         ]
         ws1.append(row_vals)
@@ -2356,11 +2398,177 @@ def generate_fec_excel_base64(payload_json: str) -> str:
     ws3.cell(row=1, column=1).font = Font(bold=True, size=12, color="003B5C")
 
     # Auto-width columns across all sheets
-    for ws in (ws1, ws2, ws3):
+    # ------------------------------------------------------------------
+    # Sheet 4 (if any deltas loaded, or always as audit record): Applied_ACA52_Deltas
+    # ------------------------------------------------------------------
+    ws4 = wb.create_sheet("Applied_ACA52_Deltas")
+    headers4 = [
+        "Campus_ID", "Student_Name", "Prog", "Course", "Year",
+        "CRS_Mark_Before", "Sheet_Old_Grade", "ACA52_New_Mark", "Derived_Symbol",
+        "ACA52_Doc_Status", "Delta_Reason_or_Note",
+    ]
+    ws4.append(headers4)
+    for col_i in range(1, len(headers4) + 1):
+        c_cell = ws4.cell(row=1, column=col_i)
+        c_cell.fill = header_fill
+        c_cell.font = header_font
+
+    delta_row_count = 0
+    for r in rows_in:
+        t = r.get("triage") or {}
+        for d in (t.get("applied_deltas") or []):
+            delta_row_count += 1
+            ws4.append([
+                r.get("campusId", ""),
+                r.get("name", ""),
+                r.get("program", ""),
+                d.get("course", ""),
+                d.get("yt", ""),
+                d.get("crs_before", ""),
+                d.get("sheet_old_grade", ""),
+                d.get("new_mark", ""),
+                d.get("new_symbol", ""),
+                d.get("doc_status", ""),
+                d.get("note", ""),
+            ])
+    if delta_row_count == 0:
+        ws4.append(["(No post-CRS ACA52 delta overrides were loaded for this export)", "", "", "", "", "", "", "", "", "", ""])
+    ws4.freeze_panes = "A2"
+    ws4.auto_filter.ref = ws4.dimensions
+
+    for ws in (ws1, ws2, ws3, ws4):
         for col in ws.columns:
             col_letter = ox_col_letter(col[0].column)
             max_len = max((len(str(c.value or "")) for c in col[:200]), default=10)
             ws.column_dimensions[col_letter].width = min(max(max_len + 3, 10), 46)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def parse_fec_deltas_base64(b64_content: str, filename: str = "deltas.xlsx") -> str:
+    """
+    Browser/Pyodide helper: parse Verona's ACA52 / FEC delta Excel (.xlsx) or .csv file
+    from base64 bytes into normalized override entries grouped by Campus ID.
+    """
+    import base64
+
+    raw = base64.b64decode(b64_content)
+    if str(filename).lower().endswith(".csv"):
+        df = pd.read_csv(io.BytesIO(raw))
+    else:
+        xl = pd.ExcelFile(io.BytesIO(raw))
+        sheet_to_use = xl.sheet_names[0]
+        for sn in xl.sheet_names:
+            if "instruction" not in sn.lower() and "legend" not in sn.lower():
+                sheet_to_use = sn
+                break
+        df = xl.parse(sheet_to_use)
+
+    entries = parse_delta_dataframe(df)
+    by_id: Dict[str, List[Dict[str, str]]] = {}
+    for e in entries:
+        by_id.setdefault(e["campus_id"], []).append(e)
+
+    return json.dumps({
+        "entries": entries,
+        "by_id": by_id,
+        "total_overrides": len(entries),
+        "affected_students": len(by_id),
+    })
+
+
+def generate_fec_delta_template_base64() -> str:
+    """
+    Generate a clean, pre-formatted CURRENT_FEC_DELTAS.xlsx template workbook (base64)
+    for Verona's post-CRS ACA52 mark updates and documentation tracking.
+    """
+    import base64
+    import openpyxl
+    from openpyxl.comments import Comment as OxComment
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter as ox_col_letter
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "ACA52_Updates"
+
+    header_fill = PatternFill("solid", fgColor="003B5C")
+    req_fill = PatternFill("solid", fgColor="0F766E")
+    header_font = Font(bold=True, color="FFFFFF", size=10)
+    example_fill = PatternFill("solid", fgColor="F1F5F9")
+    example_font = Font(italic=True, color="64748B", size=10)
+
+    cols = [
+        ("Emplid", "Optional: PeopleSoft Student Number (for ACA52 form)", False),
+        ("Campus ID", "REQUIRED: Student Campus ID, e.g. ABCXYZ001", True),
+        ("Name", "Optional: Student Surname, First Name (for human reference)", False),
+        ("Term", "Optional: PeopleSoft Term code, e.g. 2260", False),
+        ("Class Nbr", "Optional: PeopleSoft Class Number (for ACA52 form)", False),
+        ("Subject", "REQUIRED: 3-letter Subject prefix, e.g. EEE, MAM, CSC, MEC, PHY", True),
+        ("Catalog Nbr", "REQUIRED: 5-character Catalog Number + Suffix, e.g. 4022S, 3094S, 1008F", True),
+        ("Acad Prog", "Optional: Programme code, e.g. EB009, EB011, EB022", False),
+        ("CurrentGrade", "Optional: Grade shown on printed CRS, e.g. OSS, DE, AB, 44", False),
+        ("ACA52Change", "REQUIRED: New mark or symbol to apply, e.g. 64, 47S, PA, UP, DE, UF, DPR", True),
+        ("ACA52_Submitted", "Optional tracking for Verona: e.g. Signed / Sent to Faculty / Pending", False),
+        ("Reason_or_Notes", "Optional: Reason for correction / documentation reference", False),
+    ]
+
+    ws.append([c[0] for c in cols])
+    for idx, (_, desc, is_req) in enumerate(cols, start=1):
+        cell = ws.cell(row=1, column=idx)
+        cell.fill = req_fill if is_req else header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(vertical="center")
+        cell.comment = OxComment(desc, "FECCheck")
+
+    # Example row (ABCXYZ001 is automatically skipped by the parser even if left in!)
+    ws.append([
+        "1234567", "ABCXYZ001", "EXAMPLE, STUDENT (row ignored automatically)",
+        "2260", "4806", "EEE", "4022S", "EB009", "OSS", "68", "Example", "Delete or type real rows below"
+    ])
+    for idx in range(1, len(cols) + 1):
+        c = ws.cell(row=2, column=idx)
+        c.fill = example_fill
+        c.font = example_font
+
+    ws.freeze_panes = "C2"
+    ws.auto_filter.ref = "A1:L2"
+
+    ws_help = wb.create_sheet("Instructions_for_Verona")
+    help_rows = [
+        ["UCT EEE — Post-CRS Mark Updates & ACA52 Tracking Sheet (CURRENT_FEC_DELTAS.xlsx)"],
+        [""],
+        ["1. WHERE TO KEEP THIS FILE"],
+        ["Save in synced OneDrive:  OneDrive - University of Cape Town -> EE Department -> FEC -> CURRENT_FEC_DELTAS.xlsx"],
+        ["(Or inside the active meeting subfolder, e.g. 11 Dec 2026 UG EBE FEC.)"],
+        [""],
+        ["2. WHICH COLUMNS ARE REQUIRED BY THE FEC WEB APP?"],
+        ["Only FOUR columns (highlighted in teal on Sheet 1) are needed by the FEC app; the rest are for your ACA52 paperwork:"],
+        ["  • Col B (Campus ID): e.g. ABCDEF001"],
+        ["  • Col F (Subject): e.g. EEE, MAM, MEC, CSC, PHY"],
+        ["  • Col G (Catalog Nbr): e.g. 4022S, 3094S, 2045F"],
+        ["  • Col J (ACA52Change): The new mark or symbol, e.g.:"],
+        ["      - Numeric mark (e.g. 68 or 42): >=50 passes & updates credits + GPA; <50 records fail (F)"],
+        ["      - Supplementary exam granted: e.g. 47S (sets symbol to FS so SUPP/QUAS logic triggers)"],
+        ["      - Deferred exam granted: DE"],
+        ["      - Unnumbered pass (e.g. vacwork EEE1000X / EEE3000X or credit): PA"],
+        ["      - Supp pass: UP"],
+        [""],
+        ["3. HOW STAFF APPLY YOUR UPDATES IN FEC REVIEW (fec.html)"],
+        ["Open https://uct-eee-department.github.io/feccheck/fec.html and click '➕ Load / Update Deltas (.xlsx)' to attach CURRENT_FEC_DELTAS.xlsx."],
+        ["Only the affected students are re-evaluated (<1 second), and every overridden mark is badged '⚡ ACA52 Delta' on screen and in exported Excel sheets."],
+    ]
+    for hr in help_rows:
+        ws_help.append(hr)
+    ws_help.cell(row=1, column=1).font = Font(bold=True, size=12, color="003B5C")
+
+    for sheet in (ws, ws_help):
+        for col in sheet.columns:
+            col_letter = ox_col_letter(col[0].column)
+            max_len = max((len(str(c.value or "")) for c in col[:50]), default=12)
+            sheet.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 55)
 
     buf = io.BytesIO()
     wb.save(buf)

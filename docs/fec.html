@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FEC Lifecycle &amp; Convenor Review — UCT Electrical Engineering</title>
-  <link rel="stylesheet" href="./styles.css?v=20261203a" />
+  <link rel="stylesheet" href="./styles.css?v=20261205a" />
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
   <style>
     .sticky-nav {
@@ -172,29 +172,35 @@
       <a href="./index.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">← All Apps</a>
       <a href="./backseat.html" class="pill" style="text-decoration:none; border:1px solid rgba(255,255,255,0.4);">BACKSEAT Advising</a>
       <span class="pill ok" id="sessionSavePill" title="Decisions and current student position are auto-saved locally in your browser">💾 Saved: 0</span>
+      <span class="pill" id="deltasPill" style="border:1px solid rgba(255,255,255,0.35);" title="Post-CRS ACA52 mark overrides loaded in this browser">Deltas: None</span>
       <span class="pill warn" id="engineStatus">Loading Python Engine…</span>
       <span class="pill warn" id="crsPill">No CRS Loaded</span>
     </div>
   </header>
 
   <main class="container">
-    <!-- CRS Loader & Session Recovery Bar -->
+    <!-- CRS Loader, ACA52 Deltas & Session Recovery Bar -->
     <section class="card no-print" style="padding:0.75rem 1.1rem;">
       <div class="crs-bar">
         <div class="crs-info" id="crsSummaryText">
-          <strong>1. Load CRS CSV:</strong> Select <code>CURRENT_ADVISING_CRS.csv</code> (or any pre-FEC / cleanup CRS dump from <code>EE Department/FEC</code>).
-          CRS, cohort codes &amp; convenor decisions are <strong>auto-saved locally</strong> across browser restarts (POPIA-safe).
+          <strong>1. Load CRS &amp; Optional ACA52 Deltas:</strong> Attach <code>CURRENT_ADVISING_CRS.csv</code> (and optionally <code>CURRENT_FEC_DELTAS.xlsx</code> for post-CRS mark updates) from <code>EE Department/FEC</code>.
+          Everything stays <strong>100% local &amp; auto-saved</strong> in your browser (POPIA-safe).
         </div>
         <div class="controls-row">
-          <input type="file" id="crsFileInput" accept=".csv,.txt" style="display:none;" onchange="handleFilePicked(this.files[0])" />
+          <input type="file" id="crsFileInput" accept=".csv,.txt" style="display:none;" onchange="handleFilePicked(this.files[0]); this.value='';" />
+          <input type="file" id="deltaFileInput" accept=".xlsx,.csv" style="display:none;" onchange="handleDeltaFilePicked(this.files[0]); this.value='';" />
           <input type="file" id="sessionRecoverInput" accept=".xlsx,.json" style="display:none;" onchange="handleRecoverFilePicked(this.files[0]); this.value='';" />
           <button class="primary small" onclick="document.getElementById('crsFileInput').click()">Load / Update CRS CSV</button>
+          <button class="primary small" id="loadDeltaBtn" style="background:#7c3aed;" onclick="document.getElementById('deltaFileInput').click()" title="Attach Verona's post-CRS ACA52 mark-updates spreadsheet (CURRENT_FEC_DELTAS.xlsx)">➕ Load / Update Deltas (.xlsx)</button>
+          <button class="secondary small" id="clearDeltaBtn" style="display:none; color:#991b1b;" onclick="clearLoadedDeltas()" title="Remove loaded ACA52 delta overrides and revert to raw CRS marks">✕ Clear Deltas</button>
+          <button class="secondary small" id="downloadDeltaTplBtn" onclick="downloadDeltaTemplate()" title="Download a blank pre-formatted CURRENT_FEC_DELTAS.xlsx template for post-CRS ACA52 mark changes">📥 Delta Template</button>
           <button class="primary small" id="processAllBtn" style="background:#0f766e;" onclick="triggerProcessAll(true)" disabled>⚡ Process All Students</button>
           <button class="primary small" id="exportExcelBtn" style="background:#1d4ed8;" onclick="exportExcelWorkbook()" disabled>📊 Export Excel (.xlsx)</button>
           <button class="secondary small" onclick="document.getElementById('sessionRecoverInput').click()" title="Recover or merge decisions from an exported .xlsx Excel file or .json session backup">📂 Recover / Merge (.xlsx / .json)</button>
           <button class="secondary small" id="backupJsonBtn" onclick="downloadSessionBackupJson()" title="Download an instant lightweight .json snapshot of all saved decisions and your current position">💾 Backup (.json)</button>
         </div>
       </div>
+      <div id="deltaStatusBanner" class="banner info" style="display:none; margin-top:0.45rem; margin-bottom:0; border-color:#7c3aed; background:#f5f3ff; color:#4c1d95;"></div>
       <div id="sessionRestoreBanner" class="banner info" style="display:none; margin-top:0.45rem; margin-bottom:0;"></div>
       <div id="seasonDetectBanner" class="banner info" style="display:none; margin-top:0.45rem; margin-bottom:0;"></div>
       <div id="crsWarningBanner" class="banner warn" style="display:none; margin-top:0.45rem; margin-bottom:0;"></div>
@@ -369,6 +375,6 @@
     </div>
   </main>
 
-  <script src="./fec.js?v=20261203a"></script>
+  <script src="./fec.js?v=20261205a"></script>
 </body>
 </html>

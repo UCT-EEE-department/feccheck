@@ -69,8 +69,17 @@ let openpyxlLoaded = false;
 let parsedStudents = [];
 let courseTitlesMap = {};
 let triageById = {};
+let baseCrsCacheKey = "";
 let currentCrsCacheKey = "";
 let triageRunToken = 0;
+
+let activeDeltaState = {
+  fileName: "",
+  lastModified: 0,
+  entries: [],
+  byId: {},
+  hash: "none"
+};
 
 let activeLens = "eoy_exam";
 let activeCodeFilter = "ALL";
@@ -469,6 +478,224 @@ function updateExportBtnLabel() {
 }
 
 // ---------------------------------------------------------------------------
+// ACA52 / Post-CRS Delta Overrides (Load, Template Download & Instant Recompute)
+// ---------------------------------------------------------------------------
+function computeDeltaHash(entries) {
+  if (!entries || !entries.length) return "none";
+  const str = entries.map((e) => `${e.campus_id}:${e.course}:${e.new_mark}`).join("|");
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) + h) ^ str.charCodeAt(i);
+  }
+  return `d${entries.length}_${(h >>> 0).toString(16)}`;
+}
+
+function updateDeltaUiIndicators(extraHtml = "") {
+  const pill = document.getElementById("deltasPill");
+  const clearBtn = document.getElementById("clearDeltaBtn");
+  const banner = document.getElementById("deltaStatusBanner");
+  const nEntries = activeDeltaState.entries.length;
+  const nStudents = Object.keys(activeDeltaState.byId || {}).length;
+
+  if (pill) {
+    if (nEntries > 0) {
+      pill.textContent = `⚡ Deltas: ${nEntries} (${nStudents} stu)`;
+      pill.className = "pill ok";
+    } else {
+      pill.textContent = "Deltas: None";
+      pill.className = "pill";
+    }
+  }
+  if (clearBtn) {
+    clearBtn.style.display = nEntries > 0 ? "inline-flex" : "none";
+  }
+  if (banner) {
+    if (nEntries > 0) {
+      const dt = activeDeltaState.lastModified
+        ? new Date(activeDeltaState.lastModified).toLocaleString("en-ZA", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
+        : "";
+      banner.style.display = "block";
+      banner.innerHTML =
+        `<strong>⚡ Post-CRS ACA52 Deltas Active:</strong> <code>${escapeHtml(activeDeltaState.fileName || "CURRENT_FEC_DELTAS.xlsx")}</code>` +
+        (dt ? ` (${escapeHtml(dt)})` : "") +
+        ` • <strong>${nEntries}</strong> mark override(s) across <strong>${nStudents}</strong> student(s). ` +
+        `<button class="secondary small" style="margin-left:0.35rem;" onclick="setCodeFilter('DELTA_APPLIED')">View ${nStudents} Delta Student(s) →</button>` +
+        (extraHtml ? `<div style="margin-top:0.25rem;">${extraHtml}</div>` : "");
+    } else if (extraHtml) {
+      banner.style.display = "block";
+      banner.innerHTML = extraHtml;
+    } else {
+      banner.style.display = "none";
+    }
+  }
+}
+
+async function loadSavedDeltasFromIdb() {
+  const saved = await idbGetKey("fec_deltas_v2");
+  if (saved && Array.isArray(saved.entries) && saved.entries.length > 0) {
+    activeDeltaState = {
+      fileName: saved.fileName || "CURRENT_FEC_DELTAS.xlsx",
+      lastModified: saved.lastModified || 0,
+      entries: saved.entries,
+      byId: saved.byId || {},
+      hash: computeDeltaHash(saved.entries)
+    };
+  }
+  updateDeltaUiIndicators();
+}
+
+async function recomputeAffectedDeltaStudents(affectedIdSet) {
+  if (!pyodideReady || !parsedStudents.length || !affectedIdSet.size) return [];
+  const targets = parsedStudents.filter((s) => affectedIdSet.has(s.campusId));
+  if (!targets.length) return [];
+
+  const prevCodes = {};
+  for (const s of targets) {
+    prevCodes[s.campusId] = getLensCodeForStudent(s.campusId);
+  }
+
+  pyodide.globals.set("_js_delta_crs", targets.map((s) => s.rawBlock).join("\n"));
+  pyodide.globals.set("_js_delta_json", JSON.stringify(activeDeltaState.entries || []));
+  const res = JSON.parse(
+    await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_delta_crs, "eoy-exam", _js_delta_json)`)
+  );
+  triageById = { ...triageById, ...(res.by_id || {}) };
+
+  const changedSignedOff = [];
+  for (const s of targets) {
+    const newCode = getLensCodeForStudent(s.campusId);
+    const oldCode = prevCodes[s.campusId];
+    if (oldCode && newCode && oldCode !== newCode && isStudentDecided(s.campusId)) {
+      changedSignedOff.push(`${s.campusId} (${oldCode} → ${newCode})`);
+    }
+  }
+  return changedSignedOff;
+}
+
+async function handleDeltaFilePicked(file) {
+  if (!file) return;
+  showFecError("");
+  try {
+    if (!pyodideReady) {
+      showFecError("Python engine is still starting up — please wait a moment and attach the delta file again.");
+      return;
+    }
+    if (!openpyxlLoaded && !file.name.toLowerCase().endsWith(".csv")) {
+      updateDeltaUiIndicators(`⏳ Loading Excel reader for <code>${escapeHtml(file.name)}</code>…`);
+      await pyodide.loadPackage(["openpyxl"]);
+      openpyxlLoaded = true;
+    }
+
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    const b64 = btoa(binary);
+
+    pyodide.globals.set("_js_dfile_b64", b64);
+    pyodide.globals.set("_js_dfile_name", file.name);
+    const parsed = JSON.parse(
+      await pyodide.runPythonAsync(`advise_student.parse_fec_deltas_base64(_js_dfile_b64, _js_dfile_name)`)
+    );
+
+    const oldIds = Object.keys(activeDeltaState.byId || {});
+    const newById = parsed.by_id || {};
+    const newEntries = parsed.entries || [];
+
+    activeDeltaState = {
+      fileName: file.name,
+      lastModified: file.lastModified || Date.now(),
+      entries: newEntries,
+      byId: newById,
+      hash: computeDeltaHash(newEntries)
+    };
+    await idbPutKey("fec_deltas_v2", activeDeltaState);
+
+    if (baseCrsCacheKey) {
+      currentCrsCacheKey = `${baseCrsCacheKey}__${activeDeltaState.hash}`;
+    }
+
+    const affectedSet = new Set([...oldIds, ...Object.keys(newById)]);
+    const changedSigned = await recomputeAffectedDeltaStudents(affectedSet);
+    if (currentCrsCacheKey) {
+      await saveTriageToIdb(currentCrsCacheKey, triageById);
+    }
+
+    const warnHtml = changedSigned.length
+      ? `<strong style="color:#991b1b;">⚠ Note — Progression code changed on already signed-off student(s):</strong> <code>${escapeHtml(changedSigned.join(", "))}</code>. Please re-check their sign-off.`
+      : (newEntries.length === 0
+          ? `<em>File loaded cleanly, but 0 valid override rows were found (check Campus ID, Subject, Catalog Nbr, and ACA52Change columns).</em>`
+          : "");
+    updateDeltaUiIndicators(warnHtml);
+    updateProcessAllBtn();
+    applyFilters(true);
+    if (currentPos >= 0 && currentPos < filteredIndices.length) {
+      await runCurrentStudentAudit();
+    }
+  } catch (err) {
+    console.error(err);
+    showFecError("Failed to read ACA52 delta spreadsheet: " + err.message);
+  }
+}
+
+async function clearLoadedDeltas() {
+  if (!activeDeltaState.entries.length) return;
+  const oldIds = new Set(Object.keys(activeDeltaState.byId || {}));
+  activeDeltaState = { fileName: "", lastModified: 0, entries: [], byId: {}, hash: "none" };
+  await idbPutKey("fec_deltas_v2", null);
+
+  if (baseCrsCacheKey) {
+    currentCrsCacheKey = `${baseCrsCacheKey}__none`;
+  }
+  await recomputeAffectedDeltaStudents(oldIds);
+  if (currentCrsCacheKey) {
+    await saveTriageToIdb(currentCrsCacheKey, triageById);
+  }
+  updateDeltaUiIndicators();
+  updateProcessAllBtn();
+  applyFilters(true);
+  if (currentPos >= 0 && currentPos < filteredIndices.length) {
+    await runCurrentStudentAudit();
+  }
+}
+
+async function downloadDeltaTemplate() {
+  if (!pyodideReady) {
+    showFecError("Python engine is still loading — please try again in a few seconds.");
+    return;
+  }
+  const btn = document.getElementById("downloadDeltaTplBtn");
+  const orig = btn.textContent;
+  try {
+    if (!openpyxlLoaded) {
+      btn.textContent = "⏳ Building…";
+      await pyodide.loadPackage(["openpyxl"]);
+      openpyxlLoaded = true;
+    }
+    const b64 = await pyodide.runPythonAsync(`advise_student.generate_fec_delta_template_base64()`);
+    const binStr = atob(b64);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+    const blob = new Blob([bytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "CURRENT_FEC_DELTAS.xlsx";
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    showFecError("Could not build delta template: " + err.message);
+  } finally {
+    btn.textContent = orig;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Formatted Multi-Sheet .xlsx Excel Export
 // ---------------------------------------------------------------------------
 async function exportExcelWorkbook() {
@@ -492,7 +719,8 @@ async function exportExcelWorkbook() {
         await new Promise((r) => setTimeout(r, 15));
         const slice = missing.slice(start, start + CHUNK);
         pyodide.globals.set("_js_exp_crs", slice.map((s) => s.rawBlock).join("\n"));
-        const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_exp_crs, "eoy-exam")`));
+        pyodide.globals.set("_js_exp_deltas", JSON.stringify(activeDeltaState.entries || []));
+        const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_exp_crs, "eoy-exam", _js_exp_deltas)`));
         triageById = { ...triageById, ...(res.by_id || {}) };
       }
       await saveTriageToIdb(currentCrsCacheKey, triageById);
@@ -572,7 +800,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261203a";
+    const v = "?v=20261205a";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -787,7 +1015,8 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   document.getElementById("sortOrder").disabled = false;
   updateExportBtnLabel();
 
-  currentCrsCacheKey = `${fileName}_${lastModifiedMs || 0}_${parsedStudents.length}`;
+  baseCrsCacheKey = `${fileName}_${lastModifiedMs || 0}_${parsedStudents.length}`;
+  currentCrsCacheKey = `${baseCrsCacheKey}__${activeDeltaState.hash}`;
   const cachedTriage = await loadTriageFromIdb(currentCrsCacheKey);
   triageById = cachedTriage || {};
   updateProcessAllBtn();
@@ -871,7 +1100,7 @@ function updateProcessAllBtn(progressText) {
 
 function ensureFecWorker() {
   if (fecWorker) return fecWorker;
-  fecWorker = new Worker("./fec-worker.js?v=20261203a");
+  fecWorker = new Worker("./fec-worker.js?v=20261205a");
   fecWorker.onmessage = async (ev) => {
     const msg = ev.data || {};
     if (msg.runId !== triageRunToken) return;
@@ -927,6 +1156,7 @@ function triggerProcessAll(forceFullIfComplete) {
   w.postMessage({
     type: "PROCESS_ALL",
     runId,
+    deltaEntriesJson: JSON.stringify(activeDeltaState.entries || []),
     students: targets.map((s) => ({ campusId: s.campusId, rawBlock: s.rawBlock }))
   });
 }
@@ -1216,6 +1446,9 @@ function confirmAndNextUnreviewed() {
 
 function matchesCodeFilter(cid, codeFilter) {
   if (codeFilter === "ALL") return true;
+  if (codeFilter === "DELTA_APPLIED") {
+    return Boolean(activeDeltaState.byId?.[cid]?.length || triageById[cid]?.applied_deltas?.length);
+  }
   const decided = isStudentDecided(cid);
   const d = getStudentConvenorEntry(cid);
   if (codeFilter === "REVIEWED") {
@@ -1256,12 +1489,14 @@ function renderTriageChips(streamMatches) {
     FECR: 0,
     FECP: 0,
     AA: 0,
+    DELTAS: 0,
     REVIEWED: 0
   };
 
   for (const idx of streamMatches) {
     const cid = parsedStudents[idx].campusId;
     if (isStudentDecided(cid)) c.REVIEWED++;
+    if (activeDeltaState.byId?.[cid]?.length) c.DELTAS++;
     const t = triageById[cid];
     const code = getLensCodeForStudent(cid);
     if (!t || !code) { uncached++; continue; }
@@ -1284,6 +1519,7 @@ function renderTriageChips(streamMatches) {
     ["FECR", `🟠 Review: FECR (${c.FECR})`, "chip-review"],
     ["FECP", `🟠 Review: FECP (${c.FECP})`, "chip-review"],
     ["AA", `★ AA (${c.AA})`, "chip-supp"],
+    ...(c.DELTAS > 0 ? [["DELTA_APPLIED", `⚡ ACA52 Deltas (${c.DELTAS})`, ""]] : []),
     ["REVIEWED", `✅ Signed Off (${c.REVIEWED})`, ""]
   ];
 
@@ -1360,13 +1596,14 @@ function populateDropdownOnly() {
     const t = triageById[s.campusId];
     const code = getLensCodeForStudent(s.campusId);
     const dec = getStudentConvenorEntry(s.campusId);
+    const hasDelta = activeDeltaState.byId?.[s.campusId]?.length ? " ⚡" : "";
     const pcTag = code ? ` [${code}${t?.aa_course ? " • AA" : ""}]` : "";
     const decTag = dec.decision
       ? (dec.decision === "AGREE" ? " ✅" : ` ✅→${dec.decision}`)
       : (dec.note ? " 📝" : "");
     const opt = document.createElement("option");
     opt.value = String(pos);
-    opt.textContent = `${s.campusId} — ${s.name} (${s.program})${pcTag}${decTag}`;
+    opt.textContent = `${s.campusId} — ${s.name} (${s.program})${pcTag}${hasDelta}${decTag}`;
     sel.appendChild(opt);
   });
   if (currentPos >= 0 && currentPos < filteredIndices.length) {
@@ -1441,7 +1678,8 @@ async function runCurrentStudentAudit() {
     excerpt: st.rawBlock,
     pass_courses: Array.from(passOverrides),
     fail_courses: Array.from(failOverrides),
-    course_titles: courseTitlesMap
+    course_titles: courseTitlesMap,
+    delta_entries: activeDeltaState.byId?.[st.campusId] || []
   }));
 
   const resJson = await pyodide.runPythonAsync(`
@@ -1454,6 +1692,7 @@ advise_student.run_browser_audit(
     propose_courses=[],
     phase="eoy-exam",
     course_titles=_r["course_titles"],
+    delta_entries=_r["delta_entries"],
 )
 `);
   const parsed = JSON.parse(resJson);
@@ -1493,7 +1732,8 @@ advise_student.run_browser_audit(
       np2crpy: s.np2crpy,
       hons: "",
       comments: p.comments || "",
-      lenses: parsed.audit.lenses
+      lenses: parsed.audit.lenses,
+      applied_deltas: parsed.audit.applied_deltas || []
     };
     populateDropdownOnly();
     renderProgressDashboard();
@@ -1573,6 +1813,15 @@ function renderDashboard(audit, hasSim) {
 
   // Hero callout alerts
   let alerts = "";
+  if (audit.applied_deltas && audit.applied_deltas.length > 0) {
+    const dItems = audit.applied_deltas.map((d) => {
+      const docPart = d.doc_status ? ` [${d.doc_status}]` : "";
+      return `<code>${escapeHtml(d.course)}: ${escapeHtml(d.crs_before)} → ${escapeHtml(d.new_mark)}</code>${escapeHtml(docPart)}`;
+    }).join(" • ");
+    alerts += `<div class="banner info" style="margin:0.4rem 0; border-color:#7c3aed; background:#f5f3ff; color:#4c1d95;">
+      <strong>⚡ Post-CRS ACA52 Mark Override(s) Applied (${audit.applied_deltas.length}):</strong> ${dItems}
+    </div>`;
+  }
   if (s.outstanding_supps && s.outstanding_supps.length > 0) {
     alerts += `<div class="banner warn" style="margin:0.4rem 0;">
       <strong>Pending Supplementary / Deferred / OS Exams (${s.outstanding_supps.length} course(s), ${s.suppdecr} cr):</strong>
@@ -1640,11 +1889,14 @@ function renderDashboard(audit, hasSim) {
       : (r.attempts === 2 ? ` <span class="badge amber" title="2nd attempt">2×</span>` : "");
     const isP = passOverrides.has(r.course);
     const isF = failOverrides.has(r.course);
-    return `<tr>
+    const deltaBadge = r.delta
+      ? `<div style="font-size:0.72rem; color:#6d28d9; font-weight:700; margin-top:0.12rem;">⚡ ACA52 Delta (was ${escapeHtml(r.delta.crs_before)} on CRS)</div>`
+      : "";
+    return `<tr${r.delta ? ' style="background:#faf5ff;"' : ""}>
       <td><code>${escapeHtml(r.course)}</code>${attBadge}</td>
       <td>${escapeHtml(r.title)}</td>
       <td>${r.cre}/${r.crt}</td>
-      <td><strong>${escapeHtml(r.perc || "-")}</strong> <span style="color:#475569;">(${escapeHtml(r.symbol || "-")})</span></td>
+      <td><strong>${escapeHtml(r.perc || "-")}</strong> <span style="color:#475569;">(${escapeHtml(r.symbol || "-")})</span>${deltaBadge}</td>
       <td><span class="badge ${stCls}">${escapeHtml(r.status)}</span></td>
       <td style="white-space:nowrap;">
         <button class="secondary small ${isP ? "active-ovr" : ""}" onclick="toggleSimCourse('${r.course}','pass')">Pass</button>
@@ -1771,6 +2023,7 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("DOMContentLoaded", async () => {
   initFecEngine();
   try { await loadConvenorDecisions(); } catch (_) {}
+  try { await loadSavedDeltasFromIdb(); } catch (_) {}
   const cached = await loadCrsFromIdb();
   if (cached && cached.rawText) {
     await indexCrsForFec(cached.rawText, cached.fileName || "CURRENT_ADVISING_CRS.csv", cached.lastModified);

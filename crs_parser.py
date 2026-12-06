@@ -139,89 +139,317 @@ def parsecrsinput(
     return stinfo, cinfo
 
 
+def _clean_mark_token(raw_val: Any) -> str:
+    """Normalise an Excel mark/grade cell (e.g. float 53.0 -> '53', ' 46s ' -> '46S')."""
+    if raw_val is None or (isinstance(raw_val, float) and np.isnan(raw_val)):
+        return ""
+    if isinstance(raw_val, (int, np.integer)):
+        return str(int(raw_val))
+    if isinstance(raw_val, (float, np.floating)):
+        if float(raw_val).is_integer():
+            return str(int(round(float(raw_val))))
+        return f"{float(raw_val):.2f}".rstrip("0").rstrip(".")
+    s = str(raw_val).strip().upper()
+    if not s or s in {"NAN", "NONE", "<NA>"}:
+        return ""
+    if re.match(r"^[0-9]+\.0+$", s):
+        return s.split(".")[0]
+    return s
+
+
+def _derive_symbol_and_pass(perc_str: str) -> Tuple[str, bool, Optional[float]]:
+    """
+    Map a normalized CRS/ACA52 result string to (symbol, is_passing, numeric_mark_for_gpa).
+    Ensures FECCheck's symbol checks ('FS' for supps, 'F' for fails, 'PA'/'SP' for passes)
+    and GPA updates remain 100% consistent.
+    """
+    val = perc_str.strip().upper()
+    if val in {"PA", "CR", "EX", "CX"}:
+        return val, True, None
+    if val == "UP":
+        return "SP", True, 50.0
+    if val.endswith("C") and len(val) > 1:
+        num_c = pd.to_numeric(val[:-1], errors="coerce")
+        return "PA", True, (float(num_c) if pd.notna(num_c) else 50.0)
+    if re.match(r"^[0-9]+(?:\.[0-9]+)?S$", val):
+        return "FS", False, float(val[:-1])
+    if val == "FS":
+        return "FS", False, None
+    if val == "SF":
+        return "SF", False, None
+    if val in {"DE", "OS", "OSS", "INC", "LOA", "GIP"}:
+        return val, False, None
+    if val == "DPR":
+        return "DPR", False, None
+    if val in {"UF", "F", "AB"}:
+        return "F", False, (0.0 if val in {"UF", "AB"} else None)
+
+    num = pd.to_numeric(val, errors="coerce")
+    if pd.notna(num):
+        fnum = float(num)
+        if fnum >= 50.0:
+            return "PA", True, fnum
+        return "F", False, fnum
+
+    return val, False, None
+
+
+def _extract_numeric_gpa_mark(perc_str: str) -> Optional[float]:
+    """Return numeric mark if a course row contributes to CRS Term/Cum GPA, else None."""
+    s = str(perc_str or "").strip().upper()
+    if not s:
+        return None
+    if re.match(r"^[0-9]+(?:\.[0-9]+)?[SC]?$", s):
+        num = pd.to_numeric(s.rstrip("SC"), errors="coerce")
+        if pd.notna(num):
+            return float(num)
+    if s in {"UF", "AB"}:
+        return 0.0
+    return None
+
+
+def parse_delta_dataframe(df: pd.DataFrame) -> List[Dict[str, str]]:
+    """
+    Parse an ACA52 / FEC delta DataFrame into normalized override dictionaries:
+      [{"campus_id": ..., "course": ..., "old_grade": ..., "new_mark": ..., "doc_status": ..., "note": ...}, ...]
+    Supports both the canonical 10-column ACA52 layout (Col B=Campus ID, Col F=Subject,
+    Col G=Catalog Nbr, Col I=CurrentGrade, Col J=ACA52Change/Final Mark) and named columns.
+    """
+    if df is None or df.empty:
+        return []
+
+    raw_cols = [str(c or "").strip() for c in df.columns]
+    low_cols = [c.lower() for c in raw_cols]
+
+    def _find_col(candidates: List[str], default_idx: Optional[int] = None) -> Optional[int]:
+        for cand in candidates:
+            for idx, lc in enumerate(low_cols):
+                if lc == cand or (len(cand) >= 5 and cand in lc):
+                    return idx
+        if default_idx is not None and default_idx < len(raw_cols):
+            return default_idx
+        return None
+
+    cid_col = _find_col(["campus id", "campus_id", "campusid", "student number", "student_id"], 1)
+    course_full_col = _find_col(["course code", "course_code", "course"], None)
+    subj_col = _find_col(["subject", "subj"], 5 if course_full_col is None else None)
+    cat_col = _find_col(["catalog nbr", "catalog", "cat nbr", "catalog_nbr"], 6 if course_full_col is None else None)
+    old_col = _find_col(["currentgrade", "current grade", "old mark", "crs mark", "old_grade"], 8)
+    new_col = _find_col(["aca52change", "aca52 change", "final mark", "new mark", "updated mark", "override", "new_mark"], 9)
+    doc_col = _find_col(["aca52 status", "aca52_submitted", "doc status", "documentation", "submitted"], 10)
+    note_col = _find_col(["reason", "notes", "comment", "comments", "explanation"], 11)
+
+    cid_re = re.compile(r"^[A-Z]{6}[0-9]{3}$")
+    course_re = re.compile(r"^[A-Z]{3}[0-9]{4}[A-Z]?$")
+    entries: List[Dict[str, str]] = []
+
+    for _, row in df.iterrows():
+        vals = list(row.values)
+        if cid_col is None or cid_col >= len(vals):
+            continue
+        cid = _clean_mark_token(vals[cid_col]).replace(" ", "")
+        if not cid_re.match(cid) or cid == "ABCXYZ001":
+            # Skip blank, header, or example placeholder rows
+            continue
+
+        ccode = ""
+        if course_full_col is not None and course_full_col < len(vals):
+            ccode = _clean_mark_token(vals[course_full_col]).replace(" ", "")
+        if not ccode and subj_col is not None and subj_col < len(vals):
+            subj = _clean_mark_token(vals[subj_col]).replace(" ", "")
+            cat = _clean_mark_token(vals[cat_col]).replace(" ", "") if (cat_col is not None and cat_col < len(vals)) else ""
+            ccode = f"{subj}{cat}"
+        if not ccode or not course_re.match(ccode):
+            continue
+
+        new_mark = _clean_mark_token(vals[new_col]) if (new_col is not None and new_col < len(vals)) else ""
+        if not new_mark:
+            continue
+
+        old_grade = _clean_mark_token(vals[old_col]) if (old_col is not None and old_col < len(vals)) else ""
+        doc_status = str(vals[doc_col]).strip() if (doc_col is not None and doc_col < len(vals) and pd.notna(vals[doc_col])) else ""
+        note_str = str(vals[note_col]).strip() if (note_col is not None and note_col < len(vals) and pd.notna(vals[note_col])) else ""
+
+        entries.append({
+            "campus_id": cid,
+            "course": ccode,
+            "old_grade": old_grade,
+            "new_mark": new_mark,
+            "doc_status": doc_status,
+            "note": note_str,
+        })
+
+    return entries
+
+
+def apply_delta_records(stinfo: List[StudentInfo], delta_entries: List[Dict[str, str]]) -> List[StudentInfo]:
+    """
+    Apply parsed ACA52/FEC delta entries onto `stinfo`, updating `srec` (`perc`, `symbol`, `cre`),
+    recording audit metadata on `record['applied_deltas']`, and updating `ystats` (`TE`, `CE`, `Term`, `Cum`).
+    """
+    if not delta_entries:
+        return stinfo
+
+    try:
+        from program_defs import COURSE_CREDITS as _COURSE_CREDITS
+    except Exception:
+        _COURSE_CREDITS = {}
+
+    by_cid: Dict[str, List[Dict[str, str]]] = {}
+    for d in delta_entries:
+        cid = str(d.get("campus_id", "")).strip().upper()
+        if cid:
+            by_cid.setdefault(cid, []).append(d)
+
+    for record in stinfo:
+        student_id = str(record["sinfo"][1]).strip().upper()
+        if student_id not in by_cid:
+            continue
+
+        srec_df: pd.DataFrame = record.get("srec", pd.DataFrame()).copy(deep=True)
+        ystats_df: pd.DataFrame = record.get("ystats", pd.DataFrame()).copy(deep=True)
+        cyear = int(ystats_df["yr"].max()) if (ystats_df is not None and not ystats_df.empty) else 2026
+
+        # Snapshot pre-delta GPA points & credits per year so we can update ystats accurately
+        pre_yr_stats: Dict[int, Tuple[float, float, float]] = {}
+        if not srec_df.empty:
+            for yr_val, grp in srec_df.groupby("yt"):
+                pts, g_cr, e_cr = 0.0, 0.0, float(grp["cre"].sum())
+                for _, gr in grp.iterrows():
+                    nm = _extract_numeric_gpa_mark(str(gr["perc"]))
+                    crt_v = float(gr["crt"])
+                    if nm is not None and crt_v > 0:
+                        pts += nm * crt_v
+                        g_cr += crt_v
+                pre_yr_stats[int(yr_val)] = (pts, g_cr, e_cr)
+
+        applied_list: List[Dict[str, Any]] = list(record.get("applied_deltas", []))
+
+        for item in by_cid[student_id]:
+            ccode = str(item["course"]).strip().upper()
+            newres_str = _clean_mark_token(item["new_mark"])
+            if not ccode or not newres_str:
+                continue
+
+            new_sym, is_passing, _ = _derive_symbol_and_pass(newres_str)
+            default_crt = float(_COURSE_CREDITS.get(ccode, _COURSE_CREDITS.get(ccode[:7], 16.0)))
+
+            match_indices = srec_df[srec_df["course"].astype(str).str.contains(re.escape(ccode), na=False)].index if not srec_df.empty else []
+            if len(match_indices) == 0:
+                cre_val = default_crt if is_passing else 0.0
+                crs_prev = "UNREG"
+                target_yr = cyear
+                new_row = pd.DataFrame([{
+                    "course": ccode,
+                    "yt": target_yr,
+                    "perc": newres_str,
+                    "symbol": new_sym,
+                    "cre": cre_val,
+                    "crt": default_crt,
+                    "coursen": "ACA52 Added Course",
+                }])
+                srec_df = pd.concat([srec_df, new_row[srec_df.columns]], ignore_index=True)
+            else:
+                ii = max(match_indices)
+                crs_prev = str(srec_df.loc[ii, "perc"]).strip() or str(srec_df.loc[ii, "symbol"]).strip() or "BLANK"
+                target_yr = int(srec_df.loc[ii, "yt"])
+                crt_existing = float(srec_df.loc[ii, "crt"])
+                if crt_existing <= 0 and default_crt > 0:
+                    crt_existing = default_crt
+                    srec_df.loc[ii, "crt"] = crt_existing
+                srec_df.loc[ii, "perc"] = newres_str
+                if "symbol" in srec_df.columns:
+                    srec_df.loc[ii, "symbol"] = new_sym
+                srec_df.loc[ii, "cre"] = crt_existing if is_passing else 0.0
+
+            applied_list.append({
+                "course": ccode,
+                "yt": target_yr,
+                "crs_before": crs_prev,
+                "sheet_old_grade": item.get("old_grade", ""),
+                "new_mark": newres_str,
+                "new_symbol": new_sym,
+                "doc_status": item.get("doc_status", ""),
+                "note": item.get("note", ""),
+            })
+
+        # Update ystats TE, CE, Term, Cum using exact credit-weighted mark deltas
+        if ystats_df is not None and not ystats_df.empty and not srec_df.empty:
+            post_yr_stats: Dict[int, Tuple[float, float, float]] = {}
+            for yr_val, grp in srec_df.groupby("yt"):
+                pts, g_cr, e_cr = 0.0, 0.0, float(grp["cre"].sum())
+                for _, gr in grp.iterrows():
+                    nm = _extract_numeric_gpa_mark(str(gr["perc"]))
+                    crt_v = float(gr["crt"])
+                    if nm is not None and crt_v > 0:
+                        pts += nm * crt_v
+                        g_cr += crt_v
+                post_yr_stats[int(yr_val)] = (pts, g_cr, e_cr)
+
+            cum_cre_delta = 0.0
+            all_pts = 0.0
+            all_gcr = 0.0
+            seen_yrs: set = set()
+
+            for r_idx in ystats_df.index:
+                yr_i = int(ystats_df.loc[r_idx, "yr"])
+                pre_pts, pre_gcr, pre_ecr = pre_yr_stats.get(yr_i, (0.0, 0.0, 0.0))
+                post_pts, post_gcr, post_ecr = post_yr_stats.get(yr_i, (0.0, 0.0, 0.0))
+                if yr_i not in seen_yrs:
+                    seen_yrs.add(yr_i)
+                    d_ecr = post_ecr - pre_ecr
+                    cum_cre_delta += d_ecr
+                    all_pts += post_pts
+                    all_gcr += post_gcr
+                    if abs(d_ecr) > 1e-6:
+                        ystats_df.loc[r_idx, "TE"] = max(0.0, float(ystats_df.loc[r_idx, "TE"]) + d_ecr)
+                    if abs(post_pts - pre_pts) > 1e-6 or abs(post_gcr - pre_gcr) > 1e-6:
+                        ystats_df.loc[r_idx, "Term"] = round(post_pts / post_gcr, 2) if post_gcr > 0 else 0.0
+                if abs(cum_cre_delta) > 1e-6:
+                    ystats_df.loc[r_idx, "CE"] = max(0.0, float(ystats_df.loc[r_idx, "CE"]) + cum_cre_delta)
+                if any(
+                    abs(post_yr_stats.get(y, (0, 0, 0))[0] - pre_yr_stats.get(y, (0, 0, 0))[0]) > 1e-6
+                    or abs(post_yr_stats.get(y, (0, 0, 0))[1] - pre_yr_stats.get(y, (0, 0, 0))[1]) > 1e-6
+                    for y in seen_yrs
+                ):
+                    if all_gcr > 0:
+                        new_cum = round(all_pts / all_gcr, 2)
+                        ystats_df.loc[r_idx, "Cum"] = new_cum
+                        ystats_df.loc[r_idx, "Wghtd"] = new_cum
+
+        record["srec"] = srec_df
+        record["ystats"] = ystats_df
+        record["applied_deltas"] = applied_list
+
+    return stinfo
+
+
 def apply_update(stinfo, ufname):
     """
-    Reads an update file (CSV/Excel) and applies the new course results 
-    to the existing student records in the stinfo dictionary.
-
-    Args:
-        stinfo (dict): The main dictionary holding all student records.
-        ufname (str): The filename/path of the update file.
-
-    Returns:
-        dict: The updated stinfo dictionary.
+    Reads an ACA52 / FEC update Excel or CSV file and applies the new course results
+    to the existing student records in `stinfo`.
     """
-
     if not ufname or not os.path.exists(ufname):
         print(f"Update file '{ufname}' not found or path is empty. Skipping update.")
         return stinfo
 
-    try:  
-        A = pd.read_excel(ufname)
+    try:
+        if str(ufname).lower().endswith(".csv"):
+            A = pd.read_csv(ufname)
+        else:
+            xl = pd.ExcelFile(ufname)
+            sheet_to_use = xl.sheet_names[0]
+            for sn in xl.sheet_names:
+                if "instruction" not in sn.lower() and "legend" not in sn.lower():
+                    sheet_to_use = sn
+                    break
+            A = xl.parse(sheet_to_use)
     except Exception as e:
         print(f"Error reading update file {ufname}: {e}")
         return stinfo
 
-    #A.dropna(axis=0, subset=[A.columns[1]], inplace=True) 
-    ustnums = A.iloc[:, 1].astype(str).values  # Convert to NumPy array of strings
-     # drop empty lines
-
-    for i, record in enumerate(stinfo):
-        student_id = record['sinfo'][1]
-        ia = np.isin(ustnums, student_id)
-        if not np.any(ia):  continue
-        sstab = A[ia].reset_index(drop=True)
-
-        srec_df: pd.DataFrame = record.get('srec', pd.DataFrame())
-        ystats_df: pd.DataFrame = record.get('ystats')
-        cyear = ystats_df['yr'].max() if ystats_df is not None and not ystats_df.empty else None
-        new_rows_to_add = [] # List to hold new rows for appending
-
-        for j in range(len(sstab)):
-            ccode = str(sstab.iloc[j, 5]) + str(sstab.iloc[j, 6])
-            newres_str = str(sstab.iloc[j, 9]).strip()
-            
-            match_indices = srec_df[srec_df['course'].str.contains(ccode, na=False)].index
-            if match_indices.empty:
-                new_row = {
-                    'course': ccode, 
-                    'yt': cyear, 
-                    'perc': newres_str, 
-                    'symbol': newres_str,
-                    'cre': 0.0, 
-                    'crt': 0.0, 
-                    'coursen': 'Updated/New Course'
-                }
-                new_rows_to_add.append(new_row)
-
-            else:
-                if(student_id=='NDXVAY001'):
-                    print(match_indices)
-
-                ii = max(match_indices) # index in the DataFrame
-                srec_df.loc[ii, 'perc'] = newres_str
-
-                if 'symbol' in srec_df.columns:
-                    srec_df.loc[ii, 'symbol'] = newres_str
-
-                result_str = srec_df.loc[ii, 'perc'].strip()
-                numeric_res = pd.to_numeric(result_str, errors='coerce')
-
-            is_passing = (result_str.endswith('C') or result_str == 'PA' or (not np.isnan(numeric_res) and numeric_res >= 50))
-            if is_passing:
-                credit_total = srec_df.loc[ii, 'crt']
-                srec_df.loc[ii, 'cre'] = credit_total
-            else:
-                srec_df.loc[ii, 'cre'] = 0.0
-
-        if new_rows_to_add:
-            new_df = pd.DataFrame(new_rows_to_add)
-            common_cols = list(set(srec_df.columns) & set(new_df.columns))
-            srec_df = pd.concat([srec_df, new_df[common_cols]], ignore_index=True)
-
-        record['srec'] = srec_df
-
-    return stinfo
+    entries = parse_delta_dataframe(A)
+    return apply_delta_records(stinfo, entries)
 
 
 def getcinfo(stinfo: Dict[int, StudentInfo], cinfo: Optional[CourseInfo] = None) -> CourseInfo:
