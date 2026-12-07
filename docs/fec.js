@@ -2010,10 +2010,10 @@ function renderDashboard(audit, hasSim) {
     `<li><code>${escapeHtml(m.code)}</code> — ${escapeHtml(m.title)} (${m.credits} cr) • <span style="color:#92400e;">${escapeHtml(m.status)}</span></li>`
   ).join("");
   const neHtml = c.necore.map((g) =>
-    `<li><strong>${g.id}</strong> (${g.passed_count}/${g.required_count}): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Met ✓" : "Unmet"}</span> — <code>${escapeHtml(g.evidence || "None")}</code></li>`
+    `<li><strong>${escapeHtml(g.label || g.id)}</strong> (${g.passed_count}/${g.required_count}): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Met ✓" : "Unmet"}</span> — <code>${escapeHtml(g.evidence || "None")}</code></li>`
   ).join("");
   const ceHtml = c.cecore.map((g) =>
-    `<li><strong>48cr Basket</strong> (${g.earned_credits}/${g.required_credits} cr): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Met ✓" : "Unmet"}</span> — <code>${escapeHtml(g.evidence || "None")}</code></li>`
+    `<li><strong>${escapeHtml(g.label || "48-Credit Elective Basket")}</strong> (${g.earned_credits}/${g.required_credits} cr): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Met ✓" : "Unmet"}</span> — <code>${escapeHtml(g.evidence || "None")}</code></li>`
   ).join("");
 
   document.getElementById("tcertBox").innerHTML = `

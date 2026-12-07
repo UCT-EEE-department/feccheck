@@ -470,10 +470,10 @@ function renderProgressTab() {
     `<li><code>${escapeHtml(x.code)}</code> — ${escapeHtml(x.title)} (${x.credits} cr) • Prereqs: <code>${escapeHtml(x.prereqs)}</code></li>`
   ).join("");
   const neHtml = c.necore.map((g) =>
-    `<li><strong>Specialist Electives (${g.id})</strong>: ${g.passed_count} of ${g.required_count} passed <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Complete ✓" : "Still Needed"}</span> — Options: <code>${escapeHtml(g.options.join(", "))}</code></li>`
+    `<li><strong>${escapeHtml(g.label || `Specialist Electives (${g.id})`)}</strong>: ${g.passed_count} of ${g.required_count} passed <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Complete ✓" : "Still Needed"}</span> — Options: <code>${escapeHtml(g.options.join(", "))}</code></li>`
   ).join("");
   const ceHtml = c.cecore.map((g) =>
-    `<li><strong>48-Credit Elective Basket</strong>: ${g.earned_credits} of ${g.required_credits} cr earned <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Complete ✓" : "Still Needed"}</span> — Eligible basket: <code>${escapeHtml(g.options.join(", "))}</code></li>`
+    `<li><strong>${escapeHtml(g.label || "48-Credit Elective Basket")}</strong>: ${g.earned_credits} of ${g.required_credits} cr earned <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Complete ✓" : "Still Needed"}</span> — Eligible basket: <code>${escapeHtml(g.options.join(", "))}</code></li>`
   ).join("");
 
   document.getElementById("stuDegreeChecklist").innerHTML = `

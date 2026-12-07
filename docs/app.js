@@ -600,10 +600,10 @@ function renderStandingAndAudit() {
     `<li><code>${escapeHtml(x.code)}</code> — ${escapeHtml(x.title)} (${x.credits} cr) • <span style="color:#92400e;">${escapeHtml(x.status)}</span></li>`
   ).join("");
   const neHtml = c.necore.map((g) =>
-    `<li><strong>${g.id}</strong> (${g.passed_count}/${g.required_count} required): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Satisfied" : "Incomplete"}</span> — Passed: <code>${escapeHtml(g.evidence || "None")}</code> • Options: <code>${escapeHtml(g.options.join(", "))}</code></li>`
+    `<li><strong>${escapeHtml(g.label || g.id)}</strong> (${g.passed_count}/${g.required_count} required): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Satisfied" : "Incomplete"}</span> — Passed: <code>${escapeHtml(g.evidence || "None")}</code> • Options: <code>${escapeHtml(g.options.join(", "))}</code></li>`
   ).join("");
   const ceHtml = c.cecore.map((g) =>
-    `<li><strong>48-Credit Elective Basket</strong> (${g.earned_credits}/${g.required_credits} cr): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Satisfied" : "Incomplete"}</span> — Earned from: <code>${escapeHtml(g.evidence || "None")}</code></li>`
+    `<li><strong>${escapeHtml(g.label || "48-Credit Elective Basket")}</strong> (${g.earned_credits}/${g.required_credits} cr): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Satisfied" : "Incomplete"}</span> — Earned from: <code>${escapeHtml(g.evidence || "None")}</code></li>`
   ).join("");
 
   document.getElementById("degreeAuditContent").innerHTML = `

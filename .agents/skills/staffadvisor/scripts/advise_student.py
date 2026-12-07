@@ -886,16 +886,36 @@ def build_audit_dict(
                 outstanding_cores.append(entry)
 
     # Elective details
+    def _friendly_req_label(req_id: str, pcode: str = "") -> str:
+        p_up = str(pcode or "").upper()
+        if req_id == "ECnum1":
+            if p_up in ("EB009", "EB809"):
+                return "EE Specialist Electives"
+            if p_up in ("EB022", "EB822"):
+                return "ECE Specialist Electives (3rd-Yr: EEE3093S/3094S/3099S)"
+            return "Specialist Electives (Group 1)"
+        if req_id == "ECnum2":
+            if p_up in ("EB022", "EB822"):
+                return "ECE Specialist Electives (4th-Yr: EEE4114F/4118F/4120F/4121F)"
+            return "Specialist Electives (Group 2)"
+        if req_id == "ECcred1":
+            return "48-Credit Elective Basket"
+        if req_id == "COMPSTUD":
+            return "Complementary Studies Elective (18 cr)"
+        return req_id
+
     necore_summary = []
     for idx, rule in enumerate(prog_spec.get("necore", [])):
         req_n = rule[0]
         opts = rule[1:]
-        row_match = ecnum_rows[ecnum_rows["Req"] == f"ECnum{idx + 1}"]
+        req_id = f"ECnum{idx + 1}"
+        row_match = ecnum_rows[ecnum_rows["Req"] == req_id]
         sat = bool(row_match.iloc[0]["Sat"]) if not row_match.empty else False
         ev = str(row_match.iloc[0]["Satev"]) if not row_match.empty else ""
         passed_n = len([x for x in ev.split(",") if x.strip()]) if ev else 0
         necore_summary.append({
-            "id": f"ECnum{idx + 1}",
+            "id": req_id,
+            "label": _friendly_req_label(req_id, prog_code),
             "required_count": req_n,
             "passed_count": passed_n,
             "satisfied": sat,
@@ -907,14 +927,16 @@ def build_audit_dict(
     for idx, rule in enumerate(prog_spec.get("cecore", [])):
         req_cr = rule[0]
         opts = rule[1:]
-        row_match = eccred_rows[eccred_rows["Req"] == f"ECcred{idx + 1}"]
+        req_id = f"ECcred{idx + 1}"
+        row_match = eccred_rows[eccred_rows["Req"] == req_id]
         sat = bool(row_match.iloc[0]["Sat"]) if not row_match.empty else False
         ev = str(row_match.iloc[0]["Satev"]) if not row_match.empty else ""
         # Sum earned credits from evidence courses
         ev_codes = [x.split("(")[0].strip() for x in ev.split(",") if x.strip()]
         earned_cr = float(srecp_df[srecp_df["course"].isin(ev_codes)]["cre"].sum()) if ev_codes else 0.0
         cecore_summary.append({
-            "id": f"ECcred{idx + 1}",
+            "id": req_id,
+            "label": _friendly_req_label(req_id, prog_code),
             "required_credits": req_cr,
             "earned_credits": earned_cr,
             "satisfied": sat,
