@@ -9,7 +9,7 @@ except ImportError:
     Comment = None  # type: ignore[assignment]
     get_column_letter = None  # type: ignore[assignment]
 
-from program_defs import PROGRAM_SPECS, COURSE_EQUIVALENCIES
+from program_defs import PROGRAM_SPECS, COURSE_EQUIVALENCIES, NON_CURRICULUM_COURSES
 from crs_parser import parsecrsinput
 
 StudentInfo = Dict[str, Union[Any, pd.DataFrame]]
@@ -548,9 +548,10 @@ class FECCheck:
         pipCon = srecr == '50C'
         
         pip = pip50 | pipPA | pipUP | pipCon
+        is_recognised = ~srec_df['course'].astype(str).str.strip().isin(NON_CURRICULUM_COURSES)
         
-        # Sum credits earned (cre) for the target year (cyear)
-        crp = srec_df[(srec_df['yt'] == cyear) & pip]['cre'].sum()
+        # Sum credits earned (cre) for the target year (cyear), excluding non-curriculum courses
+        crp = srec_df[(srec_df['yt'] == cyear) & pip & is_recognised]['cre'].sum()
         return crp
 
     def getsrecp(self, srec_df: pd.DataFrame) -> Tuple[pd.DataFrame, np.ndarray]:
@@ -589,11 +590,12 @@ class FECCheck:
         ia = ystats_df['preg'].isin(EEE_PROGS)
         eee_years = ystats_df[ia]['yr'].unique()
         
-        # Credits count if taken during EEE years
+        # Credits count if taken during EEE years and recognised for the degree
         is_ee_year = srec_df['yt'].isin(eee_years)
+        is_recognised = ~srec_df['course'].astype(str).str.strip().isin(NON_CURRICULUM_COURSES)
         
         # Total credits passed towards current degree
-        totalcr = srec_df.loc[is_ee_year, 'cre'].sum()
+        totalcr = srec_df.loc[is_ee_year & is_recognised, 'cre'].sum()
         
         # GPA
         fyreg = ystats_df['yr'].min()
@@ -934,8 +936,8 @@ class FECCheck:
                 pc = 'CONT'
                 pmess = f"{ccrp:.0f}>={limits['FU_FECR']:.0f} (first year)"
         
-        # Returning/Transfer Checks
-        elif (tfer in [1, 2]) and (ubdrdur == 1):
+        # Returning/Transfer Checks (96/60 transferee rule applies only in first EEE year, eedur == 1)
+        elif (tfer in [1, 2]) and (eedur == 1):
             if ccrp < limits['TU_FECR']:
                 if nstrikes == 0:
                     pc = 'FECR'
@@ -1024,6 +1026,12 @@ class FECCheck:
         odr_pc = DJPP_CODE_MAP.get(pc, pc) if djpp_flag else pc
         if djpp_flag:
             comments_list.append(f"DJPP on CRS: report combined ODR code {odr_pc} (DJPP/{pc}) — do not overwrite DJPP with plain {pc}")
+        if NON_CURRICULUM_COURSES and not srec_df.empty:
+            non_curr_taken = sorted(set(srec_df.loc[(srec_df['yt'] == cyear) & srec_df['course'].astype(str).str.strip().isin(NON_CURRICULUM_COURSES), 'course'].astype(str).str.strip()))
+            if non_curr_taken:
+                comments_list.append(f"Excluded non-curriculum course(s) from credit count: {', '.join(non_curr_taken)}")
+        if pc == 'RENN' and len(cmissing) == 1:
+            comments_list.append(f"Finalist: only {cmissing[0]} outstanding (consider FECC)")
                 
         comments_str = ". ".join(comments_list)
         
@@ -1541,6 +1549,16 @@ class FECCheck:
         
         for core_req in core:
             is_satisfied, sat_evidence = check_course_satisfied(core_req)
+            if not is_satisfied and core_req == 'ASL1200S' and 'COMPSTUD' in core:
+                comp_equiv = next((eq[1:] for eq in cequivs if eq and eq[0] == 'COMPSTUD'), [])
+                comp_passed = [
+                    passed_ev_by_course[c][0]
+                    for c in comp_equiv
+                    if not isinstance(c, (list, tuple)) and c in passed_ev_by_course
+                ]
+                if len(comp_passed) >= 2:
+                    is_satisfied = True
+                    sat_evidence = f"{comp_passed[1]} [replaces discontinued ASL1200S]"
             tcert_data.append([core_req, is_satisfied, sat_evidence])
             
             # Update the cclist_passed_mask for use in elective checks later
