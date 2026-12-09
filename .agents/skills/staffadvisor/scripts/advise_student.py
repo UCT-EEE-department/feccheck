@@ -1192,14 +1192,15 @@ def render_audit_markdown(audit: Dict[str, Any], student_mode: bool = False) -> 
     if loa:
         lines.append(
             f"- **Leave of Absence What-If**: courses cancelled `{', '.join(loa['courses']) or 'None'}` "
-            f"({loa['credits_cancelled']:.0f} cr) | Leave-of-absence rule applied: `{'Yes' if loa['leave_rule_applied'] else 'No'}`"
+            f"({loa['credits_cancelled']:.0f} cr) | Half-year leave rule applied: `{'Yes' if loa['leave_rule_applied'] else 'No'}`"
             + (" (CRS already shows a Leave of Absence line)" if loa.get("crs_leave_line") else "")
         )
         alt = loa.get("alternative") or {}
         if alt:
             lines.append(
-                f"  - With the leave-of-absence rule {'applied' if alt['leave_rule_applied'] else 'not applied'}: "
-                f"**`{alt['fec_decision_pc']}`** (`{alt['fec_decision_pmess']}`). The 0.5x single-semester threshold is FECCheck's rule; "
+                f"  - With the half-year rule {'applied' if alt['leave_rule_applied'] else 'not applied'}: "
+                f"**`{alt['fec_decision_pc']}`** (`{alt['fec_decision_pmess']}`). The half-year rule (half the annual credit threshold "
+                "when a whole semester is on leave) is the programme convener's ruling and matches FECCheck's 0.5x rule; "
                 "no Handbook rule setting a pro-rata threshold has been confirmed."
             )
     lines.append("")
@@ -1683,6 +1684,28 @@ def get_catalog_metadata() -> str:
 LOA_WHATIF_MESSAGE = "Leave of absence (BACKSEAT what-if)"
 
 
+def _loa_semester_cover(strec: Dict[str, Any], loa_courses: Sequence[str]) -> Dict[str, Any]:
+    """Which semesters of the current-year registration are wholly on leave of absence.
+
+    Counts courses simulated as LOA and courses the CRS already shows as LOA, and
+    ignores 0-credit practical training (EEE1000X, EEE3000X)."""
+    srec_df = strec["srec"]
+    ystats_df = strec["ystats"]
+    if srec_df is None or srec_df.empty or ystats_df is None or ystats_df.empty:
+        return {"whole_semester": False, "semesters": []}
+    cyear = ystats_df["yr"].max()
+    cy = srec_df[(srec_df["yt"] == cyear) & (~srec_df["course"].isin(["EEE1000X", "EEE3000X"]))]
+    loa = {c.strip().upper() for c in loa_courses if c.strip()}
+    loa |= set(cy.loc[cy["symbol"].astype(str).str.strip() == "LOA", "course"].astype(str))
+    codes = cy["course"].astype(str)
+    sems = {
+        "S1": set(codes[codes.str[7].isin(["F", "A"])]),
+        "S2": set(codes[codes.str[7].isin(["S", "C"])]),
+    }
+    covered = [k for k, v in sems.items() if v and v <= loa]
+    return {"whole_semester": bool(covered), "semesters": covered}
+
+
 def run_browser_audit(
     raw_crs_excerpt: str,
     as_program: Optional[str] = None,
@@ -1718,6 +1741,11 @@ def run_browser_audit(
     if delta_entries:
         records = apply_delta_records(records, delta_entries)
 
+    # Robyn's convener ruling (9 Dec 2026): a half-year leave of absence halves the
+    # year's credit threshold. Apply the leave rule only when the courses on leave
+    # cover at least one whole semester of the current registration.
+    loa_cover = _loa_semester_cover(records[0], loa_courses or [])
+    rule_effective = bool(apply_leave_rule and loa_cover["whole_semester"])
     target = apply_custom_overrides(
         records[0],
         as_program=as_program or None,
@@ -1725,7 +1753,7 @@ def run_browser_audit(
         fail_courses=fail_courses or [],
         add_courses=add_courses or [],
         loa_courses=loa_courses or [],
-        leave_message=LOA_WHATIF_MESSAGE if apply_leave_rule else None,
+        leave_message=LOA_WHATIF_MESSAGE if rule_effective else None,
     )
     crs_leave_line = bool(records[0].get("leavmess"))
 
@@ -1813,9 +1841,9 @@ def run_browser_audit(
     # Leave of absence what-if: report the standing under both readings so the
     # advisor can see what Fred's leave-of-absence branch changes.
     loa_clean = sorted({c.strip().upper() for c in (loa_courses or []) if c.strip()})
-    if (loa_clean or apply_leave_rule) and not _skip_loa_alt:
+    if loa_clean:
         alt: Dict[str, Any] = {}
-        if not crs_leave_line:
+        if not crs_leave_line and not _skip_loa_alt:
             alt_json = json.loads(run_browser_audit(
                 raw_crs_excerpt,
                 as_program=as_program,
@@ -1830,10 +1858,10 @@ def run_browser_audit(
                 apply_leave_rule=not apply_leave_rule,
                 _skip_loa_alt=True,
             ))
-            if "audit" in alt_json:
+            if "audit" in alt_json and (alt_json["audit"].get("loa_whatif") or {}).get("leave_rule_applied") != rule_effective:
                 st = alt_json["audit"]["standing"]
                 alt = {
-                    "leave_rule_applied": not apply_leave_rule,
+                    "leave_rule_applied": not rule_effective,
                     "fec_decision_pc": st.get("fec_decision_pc"),
                     "fec_decision_pmess": st.get("fec_decision_pmess"),
                     "ccrp": st.get("ccrp"),
@@ -1843,7 +1871,10 @@ def run_browser_audit(
             "credits_cancelled": float(sum(
                 r["crt"] for r in audit["current_year_courses"] if r["course"].upper() in loa_clean
             )),
-            "leave_rule_applied": bool(apply_leave_rule or crs_leave_line),
+            "leave_rule_applied": bool(rule_effective or crs_leave_line),
+            "leave_rule_switch": bool(apply_leave_rule),
+            "whole_semester": loa_cover["whole_semester"],
+            "semesters_on_leave": loa_cover["semesters"],
             "crs_leave_line": crs_leave_line,
             "alternative": alt,
         }

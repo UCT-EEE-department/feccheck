@@ -351,7 +351,7 @@ async function onStudentSelected() {
   passOverrides = new Set();
   failOverrides = new Set();
   loaOverrides = new Set();
-  document.getElementById("leaveRuleCheck").checked = false;
+  document.getElementById("leaveRuleCheck").checked = true;
   document.getElementById("leaveRuleCheck").disabled = false;
   assumeAllPassed = false;
   document.getElementById("asProgramSelect").value = "";
@@ -480,7 +480,7 @@ function resetOverrides() {
   passOverrides = new Set();
   failOverrides = new Set();
   loaOverrides = new Set();
-  document.getElementById("leaveRuleCheck").checked = false;
+  document.getElementById("leaveRuleCheck").checked = true;
   assumeAllPassed = false;
   document.getElementById("asProgramSelect").value = "";
   updateAssumeBtnLabel();
@@ -570,14 +570,17 @@ function renderStandingAndAudit() {
   const loa = audit.loa_whatif;
   if (loa) {
     const alt = loa.alternative || {};
-    const altLine = alt.fec_decision_pc
-      ? `<br>With the leave of absence rule ${alt.leave_rule_applied ? "<strong>on</strong>" : "<strong>off</strong>"}, FECCheck would give <span class="badge ${pcBadgeClass(alt.fec_decision_pc)}">${escapeHtml(alt.fec_decision_pc)}</span> (${escapeHtml(alt.fec_decision_pmess || "")}).`
-      : "";
+    const semTxt = (loa.semesters_on_leave || []).map((x) => (x === "S1" ? "Semester 1" : "Semester 2")).join(" and ");
     const ruleLine = loa.crs_leave_line
       ? "The CRS already shows a <em>Leave of Absence as of</em> line, so FECCheck's leave of absence rule applies anyway."
       : (loa.leave_rule_applied
-          ? "Leave of absence rule <strong>on</strong>: FECCheck codes the student LCNT if every course is on leave, otherwise it applies half the annual threshold and gives an L code (LCNT, LECR, LRNN). That halving is FECCheck's rule for a semester's leave; no Handbook rule setting a pro-rata threshold has been confirmed, so check FB8.10 before relying on it."
-          : "Leave of absence rule <strong>off</strong>: the cancelled courses count as neither passed nor failed, and the full annual threshold still applies.");
+          ? `Half-year leave rule <strong>applied</strong> (${escapeHtml(semTxt)} on leave): half the annual credit threshold, with an L code (LCNT, LECR, LRNN), or LCNT if every course is on leave. This is Robyn's convener ruling of 9 December 2026 and matches FECCheck's own leave of absence rule. No Handbook rule setting a pro-rata threshold has been confirmed.`
+          : (loa.leave_rule_switch
+              ? "Half-year leave rule <strong>not applied</strong>: the courses on leave do not make up a whole semester, so the full annual threshold applies. The cancelled courses count as neither passed nor failed."
+              : "Half-year leave rule <strong>switched off</strong>: the cancelled courses count as neither passed nor failed, and the full annual threshold applies."));
+    const altLine = alt.fec_decision_pc
+      ? `<br>With the half-year rule ${alt.leave_rule_applied ? "<strong>applied</strong>" : "<strong>not applied</strong>"}, FECCheck would give <span class="badge ${pcBadgeClass(alt.fec_decision_pc)}">${escapeHtml(alt.fec_decision_pc)}</span> (${escapeHtml(alt.fec_decision_pmess || "")}).`
+      : "";
     banners += `<div class="banner warn"><strong>Leave of Absence What-If:</strong> ${loa.courses.length ? loa.courses.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ") + ` cancelled (${loa.credits_cancelled} cr).` : "No courses marked LOA."} ${ruleLine}${altLine}</div>`;
   }
   banners += `<div class="banner info"><strong>Honours Status:</strong> ${escapeHtml(s.honours_eligibility)}</div>`;
@@ -930,7 +933,7 @@ function renderCertificate() {
 
   const isClean = concessions.length === 0 && pv.course_checks.length > 0;
   const simNote = (passOverrides.size || failOverrides.size || loaOverrides.size)
-    ? ` (Simulated What-If overrides active — Pass: ${Array.from(passOverrides).join(", ") || "none"}; Fail: ${Array.from(failOverrides).join(", ") || "none"}; LOA: ${Array.from(loaOverrides).join(", ") || "none"}${document.getElementById("leaveRuleCheck").checked ? ", leave of absence rule on" : ""})`
+    ? ` (Simulated What-If overrides active — Pass: ${Array.from(passOverrides).join(", ") || "none"}; Fail: ${Array.from(failOverrides).join(", ") || "none"}; LOA: ${Array.from(loaOverrides).join(", ") || "none"}${currentAuditPayload?.audit?.loa_whatif?.leave_rule_applied ? ", half-year leave rule applied" : ""})`
     : "";
 
   const courseRows = pv.course_checks.map((chk) => {
@@ -1020,7 +1023,7 @@ async function copyCertificateText() {
     `UCT EEE PROVISIONAL REGISTRATION SUMMARY — BACKSEAT (${regYear})`,
     `Student: ${p.name} (${p.campus_id}) | Programme: ${p.program_code} | Entry: ${p.first_eee_reg}`,
     `FECCheck Standing: ${s.fec_decision_pc} | EEE Credits: ${s.totalcr}/${s.rcurcr} | GPA: ${s.gpa.toFixed(2)}%`,
-    ...(audit.loa_whatif ? [`Leave of absence (what-if): ${audit.loa_whatif.courses.join(", ") || "none"} cancelled; leave of absence rule ${audit.loa_whatif.leave_rule_applied ? "on" : "off"}`] : []),
+    ...(audit.loa_whatif ? [`Leave of absence (what-if): ${audit.loa_whatif.courses.join(", ") || "none"} cancelled; half-year leave rule ${audit.loa_whatif.leave_rule_applied ? "applied" : "not applied"}`] : []),
     ``,
     `Proposed ${regYear} Courses (${pv.total_proposed_credits} cr: S1=${pv.s1_credits}, S2=${pv.s2_credits}):`,
     ...pv.course_checks.map((c) => `  - ${c.course} (${c.credits} cr): ${c.prereqs_ok && c.coreqs_ok ? "OK" : "CONCESSION NEEDED"}`),

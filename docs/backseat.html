@@ -68,9 +68,9 @@
           <button class="secondary small" id="assumePassAllBtn" onclick="toggleAssumeAllCurrentPassed()" disabled>
             Assume Current/Pending Passed
           </button>
-          <label style="font-size:0.82rem; display:inline-flex; align-items:center; gap:0.3rem;" title="Treat the student as on leave of absence (as if the CRS had a 'Leave of Absence as of' line). FECCheck then gives LCNT if every course is on leave, or applies HALF the annual threshold with L codes. The half threshold is FECCheck's rule, not a confirmed Handbook rule.">
-            <input type="checkbox" id="leaveRuleCheck" onchange="rerunAudit()" disabled />
-            Leave of absence rule (FECCheck 0.5× threshold)
+          <label style="font-size:0.82rem; display:inline-flex; align-items:center; gap:0.3rem;" title="Robyn's convener ruling (9 Dec 2026): a half-year leave of absence halves the year's credit threshold. Applied only when the courses on leave make up a whole semester. Matches FECCheck's own leave of absence rule (0.5x threshold, L codes). No Handbook pro-rata rule has been confirmed.">
+            <input type="checkbox" id="leaveRuleCheck" onchange="rerunAudit()" checked disabled />
+            Half-year leave halves threshold (convener ruling)
           </label>
           <button class="secondary small" id="resetSimBtn" onclick="resetOverrides()" disabled>
             Reset Overrides
