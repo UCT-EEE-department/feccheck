@@ -8,3 +8,5 @@ fec_updates.xlsx
 runme_*.py
 attic/
 handbook/
+# Made-up test fixtures only (see tests/fixtures/README.md). Never real CRS data.
+!tests/fixtures/synthetic_*.csv

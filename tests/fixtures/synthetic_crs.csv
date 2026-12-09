@@ -1,0 +1,20 @@
+"DOE,JANE",ABCDEF001,1000001,EB011,/,EB011EEE05, 0,Second Yr,Second Yr,,     1
+2025,R,EB011,BSc Eng in Mechatronics,First Year,CONT,EB011EEE05,,,,,132,132,  0,  0,132,132,132,65.00,65.00,65.00
+,CSC1015F,65,2-, 18.0, 18.0,CS1,,EEE1008F,66,2-, 12.0, 12.0,EEE A
+,MAM1020F,60,3, 18.0, 18.0,Maths 1A,,PHY1012F,62,3, 18.0, 18.0,Phys A
+,CSC1016S,65,2-, 18.0, 18.0,CS2,,EEE1009S,66,2-, 12.0, 12.0,EEE B
+,MAM1021S,60,3, 18.0, 18.0,Maths 1B,,PHY1013S,62,3, 18.0, 18.0,Phys B
+2026,R,EB011,BSc Eng in Mechatronics,Second Yr,,EB011EEE05,,,,,136,  0,  0,  0,268,132,132,65.00,65.00,65.00
+,EEE2045F,60,3, 16.0, 16.0,Circuits,,EEE2046F,62,3, 16.0, 16.0,Embedded
+,MAM2083F,58,3, 16.0, 16.0,Maths 2A,,MEC1003F,70,1, 8.0, 8.0,Drawing
+,MEC1009F,55,3, 24.0, 24.0,Intro Eng Mech,,EEE2044S,40,F, 0.0, 16.0,Analogue
+,EEE2047S,45,F, 0.0, 16.0,Signals,,EEE2048S,30,F, 0.0, 8.0,Ethics
+,MAM2084S,42,F, 0.0, 16.0,Maths 2B,,PHY2010S,44,F, 0.0, 16.0,Phys 2
+Course Counts (Current Programme):,Passed:, 13.00,,,,
+"ROE,RICK",ABCDEF002,1000002,EB011,/,EB011EEE05, 0,First Year,First Year,,     2
+2026,R,EB011,BSc Eng in Mechatronics,First Year,,EB011EEE05,,,,,132,  0,  0,  0,132,  0,  0,     ,     ,
+,CSC1015F,65,2-, 18.0, 18.0,CS1,,EEE1008F,40,F, 0.0, 12.0,EEE A
+,MAM1020F,30,F, 0.0, 18.0,Maths 1A,,PHY1012F,62,3, 18.0, 18.0,Phys A
+,CSC1016S,35,F, 0.0, 18.0,CS2,,EEE1009S,20,F, 0.0, 12.0,EEE B
+,MAM1021S,20,F, 0.0, 18.0,Maths 1B,,PHY1013S,30,F, 0.0, 18.0,Phys B
+Course Counts (Current Programme):,Passed:, 2.00,,,,

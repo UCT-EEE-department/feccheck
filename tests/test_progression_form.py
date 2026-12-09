@@ -3,7 +3,7 @@ REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.
 sys.path.insert(0, REPO); sys.path.insert(0, os.path.join(REPO, ".agents/skills/staffadvisor/scripts"))
 import advise_student as a
 here = os.path.dirname(os.path.abspath(__file__))
-crs = open(os.path.join(here, "synthetic_crs.csv")).read()   # made-up students only
+crs = open(os.path.join(here, "fixtures", "synthetic_crs.csv")).read()   # made-up students only
 tri = json.loads(a.run_browser_cohort_triage(crs, "eoy-exam", ""))["by_id"]
 f1 = a.progression_form_fields(tri["ABCDEF001"]["form_basis"], "FECR")
 assert f1["FECC or FECR concession text"].startswith("DRAFT") and not f1["N+1 information when the RENN decision is made"]
@@ -40,9 +40,9 @@ z = zipfile.ZipFile(io.BytesIO(x))
 assert not any(b"ABCDEF" in z.read(n) or b"DOE" in z.read(n) for n in z.namelist()), "identifier leaked"
 print("OK stats")
 
-# --- Final-year project checks (made-up finalists, tests/synthetic_finalists.csv) ---
+# --- Final-year project checks (made-up finalists, tests/fixtures/synthetic_finalists.csv) ---
 fin = json.loads(a.run_browser_cohort_triage(
-    open(os.path.join(here, "synthetic_finalists.csv")).read(), "eoy-exam", ""))["by_id"]
+    open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read(), "eoy-exam", ""))["by_id"]
 def _fb(i): return fin[i]["form_basis"]
 # A: failed EEE4022F, passed EEE4022S at 78 -> FCH, project counted once
 assert fin["FINALA001"]["pc"] == "QUAL", fin["FINALA001"]["pc"]
