@@ -78,3 +78,16 @@ assert _rec("SUPPAA001", "CONT")[REC] == ""
 # Electives are never planned ahead of the final curriculum year
 assert "HUB2005F" not in fecp
 print("recommendation text OK")
+
+# --- Other RENN-like and supplementary codes (combined ODR codes from FECCheck's own maps) ---
+_b = sr["LRNNCC003"]["form_basis"]
+for c in ("DJPR", "LRNN", "RENN"):
+    assert f"({c})" in a.progression_form_fields(_b, c)[REC] and "FB8.7" in a.progression_form_fields(_b, c)[REC], c
+for c in ("RACC", "LRCC"):
+    t = a.progression_form_fields(_b, c)
+    assert "readmitted on conditions" in t[REC] and t["FECC or FECR concession text"] == "", c
+for c in ("DJPS", "DJPB", "LSUP", "LECP"):
+    assert "supplementary examinations" in a.progression_form_fields(sr["SUPPBB002"]["form_basis"], c)[REC], c
+for c in ("DJPN", "RUSR", "CONT", "QUAL"):
+    assert a.progression_form_fields(_b, c)[REC] == "", c
+print("other codes OK")

@@ -60,7 +60,7 @@ from crs_parser import (  # noqa: E402
     parse_delta_dataframe,
     parsecrsinput,
 )
-from fec_check import EEE_PROGS, FECCheck  # noqa: E402
+from fec_check import EEE_PROGS, FECCheck, DJPP_CODE_MAP, LEAV_CODE_MAP  # noqa: E402
 from program_defs import (  # noqa: E402
     COURSE_COREQUISITES,
     COURSE_CREDITS,
@@ -2246,7 +2246,7 @@ PROGRESSION_FORM_HEADERS = [
 ]
 
 # Codes whose outcome is, or could still become, RENN: the N+1/N+2 text is filled for these.
-FORM_RENN_RISK_CODES = {"RENN", "SUPP", "FECP", "LECR", "LRCC", "LRNN", "LSUP", "LECP", "DJPR", "DJCR"}
+FORM_RENN_RISK_CODES = {"RENN", "SUPP", "FECP", "LECR", "LRCC", "LRNN", "LSUP", "LECP", "DJPR", "DJCR", "DJPS", "DJPB", "RACC"}
 FORM_QUAL_CODES = {"QUAL", "QUAS", "LQUA", "DJPQ", "DJQS", "POTA", "POTS"}
 
 
@@ -2550,15 +2550,31 @@ def _sem_sentence(label: str, codes: List[str], credits: float) -> str:
         f"{label}: {_course_list(codes)}." if codes else "")
 
 
+_DJ_BASE = {v: k for k, v in DJPP_CODE_MAP.items()}
+_LEAVE_BASE = {v: k for k, v in LEAV_CODE_MAP.items()}
+
+
+def _base_code(code: str) -> Tuple[str, bool, bool]:
+    """Plain academic code behind a combined ODR code: (base, on_leave, disciplinary_hold).
+    LRNN -> RENN (leave), DJPR -> RENN (DJPP hold), from FECCheck's own code maps."""
+    code = (code or "").strip().upper()
+    if code in _LEAVE_BASE:
+        return _LEAVE_BASE[code], True, False
+    if code in _DJ_BASE:
+        return _DJ_BASE[code], False, True
+    return code, False, False
+
+
 def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     """Draft instruction to the student for an FECR, LECR, DJCR or FECC decision, in the style
     of the Department's guideline (Yunus Abdul Gaffar): a credit target the student can reach,
     the registration limits, and the outstanding courses lowest curriculum year first."""
-    if code not in ("FECR", "LECR", "DJCR", "FECC"):
+    base, on_leave, _dj = _base_code(code)
+    if base not in ("FECR", "FECC", "RACC"):
         return ""
     cyear = basis["cyear"]
     nyear = cyear + 1
-    when = f"in {nyear}" if code != "LECR" else "in the year you return"
+    when = f"in {nyear}" if not on_leave else "in the year you return"
     need = max(0.0, basis["rcurcr"] - basis["totalcr"])
     # FB8.10(c) threshold for a returning student (2026 EBE Handbook)
     if basis.get("aspect"):
@@ -2569,10 +2585,13 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     s1, s2 = list(plan.get("S1") or []), list(plan.get("S2") or [])
     planned = float(plan.get("credits") or 0)
     lines = ["DRAFT for the programme convener to check before sending."]
-    if code == "LECR":
+    if base == "RACC":
+        lines.append(f"You have been readmitted on conditions ({code})"
+                     + (", to take effect when you return from leave." if on_leave else f" for {nyear}."))
+    elif on_leave and base == "FECR":
         lines.append(f"When you return from leave, you may continue on conditions set by the FEC ({code}).")
-    elif code == "FECC":
-        lines.append(f"The FEC has granted you a concession (FECC) to complete your degree {when}.")
+    elif base == "FECC":
+        lines.append(f"The FEC has granted you a concession ({code}) to complete your degree {when}.")
     else:
         lines.append(f"You may continue in {nyear} on conditions set by the FEC ({code}).")
 
@@ -2581,7 +2600,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
         lines.append(f"If you do not meet the conditions {when}, you will be excluded (RENN) and will need to apply for readmission.")
         return " ".join(lines)
 
-    finishing = code == "FECC" or (planned >= need - 0.5 and not plan.get("deferred") and not plan.get("electives_still_needed"))
+    finishing = base == "FECC" or (planned >= need - 0.5 and not plan.get("deferred") and not plan.get("electives_still_needed"))
     if finishing:
         target = planned
         lines.append(f"{when.capitalize()} you must pass all of the following, which are the last courses you need for your degree.")
@@ -2606,7 +2625,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
             lines.append(f"EEE4022S is not in this plan because {d['reason']}. Speak to me if you want to ask for that concession.")
     for r in plan.get("repeat_courses_used") or []:
         lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the 2027 timetable is final.")
-    if code == "FECC" or finishing:
+    if base == "FECC" or finishing:
         lines.append(f"If you do not pass {'it' if len(s1 + s2) == 1 else 'them'}, you will be excluded (RENN) and will need to apply for readmission.")
     else:
         lines.append(f"If you pass fewer than {target:.0f} credits {when}, you will be excluded (RENN) and will need to apply for readmission.")
@@ -2614,8 +2633,6 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     return " ".join(l for l in lines if l)
 
 
-SUPP_TEXT_CODES = {"SUPP", "FECP", "LSUP", "LECP"}
-RENN_TEXT_CODES = {"RENN", "LRNN"}
 _PC_WORDS = {
     "CONT": "continue in good standing (CONT)",
     "FECR": "continue only on conditions set by the FEC (FECR)",
@@ -2639,15 +2656,17 @@ def recommendation_text(basis: Dict[str, Any], code: str) -> str:
     FB8.6(a) (supplementary and deferred results count), FB8.7 (appeal, readmission after
     at least a year); Department guideline (Yunus Abdul Gaffar) for the plan. A draft only."""
     code = (code or "").strip().upper()
-    if code not in SUPP_TEXT_CODES | RENN_TEXT_CODES:
+    base, leave, dj = _base_code(code)
+    if base == "RACC":
+        return concession_instruction(basis, code)
+    if base not in ("SUPP", "FECP", "RENN"):
         return ""
     cyear = basis["cyear"]
     nyear = cyear + 1
     ccrp = float(basis.get("ccrp") or 0)
     lines = ["DRAFT for the programme convener to check before sending."]
-    leave = code.startswith("L")
 
-    if code in SUPP_TEXT_CODES:
+    if base in ("SUPP", "FECP"):
         supps = basis.get("supps") or [{"course": c, "credits": 0, "kind": "supplementary"} for c in basis.get("suppdes") or []]
         sup = [x["course"] for x in supps if x["kind"] == "supplementary"]
         de = [x["course"] for x in supps if x["kind"] == "deferred"]
@@ -2729,7 +2748,7 @@ def progression_form_fields(basis: Dict[str, Any], code: str) -> Dict[str, str]:
     out["Distinction Y/N"] = "N"
     out["Finalist Yes/No"] = "Yes" if basis.get("finalist_if_all_passed") else "No"
 
-    out["FECC or FECR concession text"] = concession_instruction(basis, code)
+    out["FECC or FECR concession text"] = "" if _base_code(code)[0] == "RACC" else concession_instruction(basis, code)
     out["SUPP, RENN or LRNN recommendation text"] = recommendation_text(basis, code)
 
     if code in FORM_RENN_RISK_CODES:
@@ -2800,8 +2819,8 @@ def generate_progression_form_base64(payload_json: str) -> str:
         "Code used: your decision on the FEC page if you made one, otherwise FECCheck's code for the active FEC stage.",
         "HONS and FCH: from FECCheck's honours test (FB9.2: minimum time; credit-weighted average 65 and EEE4022 60 or more for HONS, 75 and 75 for FCH). Filled only for qualifying codes (QUAL, QUAS, LQUA, POTA, POTS).",
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction is a rule only for BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3), so this is N for every EEE student.",
-        "Concession text: a DRAFT for FECR, LECR, DJCR and FECC rows only, with the condition left for you to complete. It is not a decision.",
-        "SUPP, RENN or LRNN recommendation text: a DRAFT for SUPP, FECP, LSUP, LECP, RENN and LRNN rows. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
+        "Concession text: a DRAFT for FECR, LECR, DJCR, FECC, LFCC and DJPF rows only, with the condition left for you to complete. It is not a decision.",
+        "SUPP, RENN or LRNN recommendation text: a DRAFT for the supplementary codes SUPP, FECP, LSUP, LECP, DJPS and DJPB, the exclusion codes RENN, LRNN and DJPR, and the readmitted-on-conditions codes RACC and LRCC (with the one-year plan as the conditions). DJPN and RUSR are left blank because their meaning is not defined in FECCheck. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
         "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
         "N+1 and N+2: filled for RENN and for codes that could still end in RENN (SUPP, FECP, LECR, LRCC, LRNN, LSUP, LECP, DJPR, DJCR). Years in EEE are counted as FECCheck counts them, from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 and N+2 but never changes a code because of them.",
     ]:
