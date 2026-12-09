@@ -19,7 +19,7 @@ wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
 assert wb.sheetnames == ["Progression_Form", "Notes"] and wb["Progression_Form"].max_row == 3
 print("OK")
 c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
-assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "excluded (RENN)" in c and "\u2014" not in c
+assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "not be eligible to continue (RENN)" in c and "\u2014" not in c
 pl = tri["ABCDEF001"]["form_basis"]["plan_next_year"]
 assert pl["s1_credits"] <= 60 and pl["s2_credits"] <= 60 and pl["credits"] <= 120
 assert "EEE4022F" not in pl["S1"] + pl["S2"]
@@ -91,3 +91,13 @@ for c in ("DJPS", "DJPB", "LSUP", "LECP"):
 for c in ("DJPN", "RUSR", "CONT", "QUAL"):
     assert a.progression_form_fields(_b, c)[REC] == "", c
 print("other codes OK")
+
+# --- Absent (AB) final-year project with surplus credits: never "no credits outstanding" ---
+ab = json.loads(a.run_browser_cohort_triage(
+    open(os.path.join(here, "fixtures", "synthetic_absent_project.csv")).read(), "eoy-exam", ""))["by_id"]["ABSENT003"]["form_basis"]
+assert ab["totalcr"] >= ab["rcurcr"] and ab["cmissing"] == ["EEE4022S"]
+assert a._need_credits(ab)[0] == 40
+t = a.progression_form_fields(ab, "RENN")["N+1 information when the RENN decision is made"]
+assert "No credits outstanding" not in t and "EEE4022S" in t and "40 cr outstanding" in t, t
+assert "EEE4022S" in a.progression_form_fields(ab, "FECR")["FECC or FECR concession text"]
+print("absent project OK")

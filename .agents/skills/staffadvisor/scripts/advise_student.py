@@ -2322,18 +2322,32 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
     }
 
 
+def _need_credits(basis: Dict[str, Any]) -> Tuple[float, List[str]]:
+    """Credits still needed for the degree. The total-credit gap alone can be 0 while a
+    core course (e.g. an absent or failed EEE4022S) is still missing, when the student has
+    surplus credits, so take the larger of the gap and the missing core credits."""
+    gap = max(0.0, float(basis["rcurcr"]) - float(basis["totalcr"]))
+    core = [str(c).strip().upper() for c in basis.get("cmissing") or []
+            if not str(c).upper().startswith(("ECNUM", "ECCRED"))]
+    core_cr = sum(float(COURSE_CREDITS.get(c, COURSE_CREDITS.get(c[:7], 16))) for c in core
+                  if c not in ("EEE1000X", "EEE3000X"))
+    return max(gap, core_cr), core
+
+
 def _limit_text(basis: Dict[str, Any], which: int) -> str:
     """Text for N+1 (which=1) or N+2 (which=2)."""
     N, eedur, cyear = basis["N"], basis["eedur"], basis["cyear"]
-    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
+    need, core = _need_credits(basis)
     lim = N + which
     rem = lim - eedur
     tag = f"N+{which}"
     head = f"Year {eedur} in EEE (N={N}, {'ASPECT' if basis['aspect'] else 'four-year'}; FECCheck year count)."
-    if need <= 0:
+    if need <= 0 and not core:
         return f"{head} No credits outstanding."
+    if core:
+        head += f" Core still outstanding: {', '.join(core)}."
     if rem > 0:
-        pace = basis["np1crpy"] if which == 1 else basis["np2crpy"]
+        pace = max(float(basis["np1crpy"] if which == 1 else basis["np2crpy"]), need / rem)
         normal = basis["rcurcr"] / N
         verdict = "within a normal year's load" if pace <= normal + 0.5 else "more than a normal year's load"
         return (f"{head} {tag} ends {cyear + rem}: {need:.0f} cr outstanding over {rem} more year(s), "
@@ -2575,7 +2589,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     cyear = basis["cyear"]
     nyear = cyear + 1
     when = f"in {nyear}" if not on_leave else "in the year you return"
-    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
+    need = _need_credits(basis)[0]
     # FB8.10(c) threshold for a returning student (2026 EBE Handbook)
     if basis.get("aspect"):
         thr = 96 if basis["rcurcr"] >= 576 else 92
@@ -2598,7 +2612,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
 
     if not (s1 or s2):
         lines.append(f"You still need {need:.0f} credits for your degree. Please see me before you register so that we can agree your courses.")
-        lines.append(f"If you do not meet the conditions {when}, you will be excluded (RENN) and will need to apply for readmission.")
+        lines.append(f"If you do not meet the conditions {when}, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
         return " ".join(lines)
 
     finishing = base == "FECC" or (planned >= need - 0.5 and not plan.get("deferred") and not plan.get("electives_still_needed"))
@@ -2627,9 +2641,9 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     for r in plan.get("repeat_courses_used") or []:
         lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the 2027 timetable is final.")
     if base == "FECC" or finishing:
-        lines.append(f"If you do not pass {'it' if len(s1 + s2) == 1 else 'them'}, you will be excluded (RENN) and will need to apply for readmission.")
+        lines.append(f"If you do not pass {'it' if len(s1 + s2) == 1 else 'them'}, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
     else:
-        lines.append(f"If you pass fewer than {target:.0f} credits {when}, you will be excluded (RENN) and will need to apply for readmission.")
+        lines.append(f"If you pass fewer than {target:.0f} credits {when}, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
     lines.append("Please confirm your registration with me before you register.")
     return " ".join(l for l in lines if l)
 
@@ -2718,7 +2732,7 @@ def recommendation_text(basis: Dict[str, Any], code: str) -> str:
     lines.append(f"This means you are not eligible to continue in {nyear} ({code}).")
     lines.append("You may appeal to a Faculty Readmission Appeal Committee (RAC), using the RAC Service Request in PeopleSoft Self Service, by that faculty's deadline. Late appeals are not accepted, and the RAC's decision is final. The RAC considers events beyond your control, the evidence for them, and evidence that the difficulties have been resolved or planned for.")
     lines.append("If you do not appeal, or the appeal is unsuccessful, you may apply for readmission after an interval of at least one year, with evidence of academic rehabilitation or significantly improved motivation (FB8.7).")
-    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
+    need = _need_credits(basis)[0]
     lines.append(f"You still need {need:.0f} credits for your degree.")
     plan = basis.get("plan_next_year") or {}
     pl = _plan_sentences(plan)

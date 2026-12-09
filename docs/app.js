@@ -116,7 +116,7 @@ async function initEngine() {
     pill.textContent = "Loading FECCheck rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261209loa";
+    const v = "?v=20261209ab";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -539,7 +539,7 @@ function renderStandingAndAudit() {
     <div class="stat-box">
       <div class="lbl">EEE Credits Earned</div>
       <div class="val">${s.totalcr} / ${s.rcurcr}</div>
-      <div class="note">${Math.max(0, s.rcurcr - s.totalcr)} cr remaining</div>
+      <div class="note">${Math.max(0, s.rcurcr - s.totalcr)} cr remaining${(c.cmissing_raw || []).length ? ` <span style="color:#991b1b;">+ core not yet passed: ${escapeHtml(c.cmissing_raw.join(", "))}</span>` : ""}</div>
     </div>
     <div class="stat-box">
       <div class="lbl">FEC GPA</div>
