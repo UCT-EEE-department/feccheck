@@ -2268,7 +2268,12 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
                               attempted=attempted, rcurcr=int(pcs["rcurcr"]))
     except Exception as exc:  # never let planning break the FEC page
         plan = {"error": str(exc)}
+    srec_df = strec["srec"]
+    cy = srec_df[(srec_df["yt"] == cyear) & (srec_df["symbol"].astype(str).str.strip() != "LOA")
+                 & (~srec_df["course"].isin(["EEE1000X", "EEE3000X"]))] if not srec_df.empty else srec_df
+    cr_registered = float(pd.to_numeric(cy["crt"], errors="coerce").fillna(0).sum()) if not cy.empty else 0.0
     return {
+        "cr_registered": cr_registered,
         "plan_next_year": plan,
         "program": str(sinfo[3]).strip().upper() if len(sinfo) > 3 else "",
         "cyear": cyear,
@@ -2661,6 +2666,250 @@ def generate_progression_form_base64(payload_json: str) -> str:
     buf = io.BytesIO()
     wb.save(buf)
     return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+
+# ---------------------------------------------------------------------------
+# Department statistics for the HoD report to the FEC (counts only, no names or numbers).
+# Local addition, 9 Dec 2026.
+# ---------------------------------------------------------------------------
+STATS_PROGRAMMES = ["EB009", "EB809", "EB011", "EB811", "EB022", "EB822"]
+STATS_PROG_NAMES = {
+    "EB009": "Electrical (4-year)", "EB809": "Electrical (ASPECT)",
+    "EB011": "Mechatronics (4-year)", "EB811": "Mechatronics (ASPECT)",
+    "EB022": "Electrical and Computer (4-year)", "EB822": "Electrical and Computer (ASPECT)",
+}
+STATS_CATEGORIES = [
+    ("QUAL", "Qualifies (QUAL)"),
+    ("CONT", "Good academic standing (CONT)"),
+    ("QUAS", "Will qualify subject to a pass in a deferred or supplementary examination (QUAS)"),
+    ("SUPP", "Outcome depends on supplementary or deferred results (SUPP)"),
+    ("FECP", "Conditional on supplementary or deferred results (FECP)"),
+    ("FECR", "Referred to the FEC for review or concession (FECR/FECC)"),
+    ("RENN", "Recommended for exclusion, readmission required (RENN)"),
+    ("LEAV", "Leave of absence (LEAV and L codes)"),
+    ("OTHER", "Other or not yet decided"),
+]
+
+
+def _stats_category(code: str) -> str:
+    c = (code or "").strip().upper()
+    if c in ("QUAL", "DJPQ", "POTA", "POTS", "LQUA"):
+        return "QUAL" if c != "LQUA" else "LEAV"
+    if c in ("CONT", "DJPC"):
+        return "CONT"
+    if c in ("QUAS", "DJQS"):
+        return "QUAS"
+    if c in ("SUPP", "DJPS"):
+        return "SUPP"
+    if c in ("FECP", "DJPB"):
+        return "FECP"
+    if c in ("FECR", "FECC", "FECF", "DJCR", "DJPF", "DJPM", "RACC"):
+        return "FECR"
+    if c in ("RENN", "DJPR", "DJPN"):
+        return "RENN"
+    if c in ("LEAV", "LCNT", "LECR", "LRCC", "LRNN", "LSUP", "LECP", "LFCC", "DJPL"):
+        return "LEAV"
+    return "OTHER"
+
+
+def _level_of(ayos: str) -> str:
+    a_ = (ayos or "").strip().lower()
+    for key, lvl in (("first", "1"), ("second", "2"), ("third", "3"), ("fourth", "4"), ("fifth", "5"), ("final", "4")):
+        if a_.startswith(key):
+            return lvl
+    m = re.search(r"\d", a_)
+    return m.group(0) if m else "?"
+
+
+def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam") -> Dict[str, Any]:
+    """Aggregate counts by programme. rows: [{program, decision, triage}] with no identifiers."""
+    progs = list(STATS_PROGRAMMES)
+    blank = lambda: {p: 0 for p in progs + ["TOTAL"]}
+    out: Dict[str, Any] = {
+        "students": blank(), "categories": {k: blank() for k, _ in STATS_CATEGORIES},
+        "fch": blank(), "hons": blank(), "cr_registered": blank(), "cr_passed": blank(),
+        "passed_all": blank(), "supps_pending": blank(), "aa_candidates": blank(),
+        "at_or_past_np1": blank(), "levels": {}, "decided_by_convener": blank(), "not_processed": blank(),
+    }
+
+    def add(key: str, prog: str, n: float = 1) -> None:
+        d = out[key]
+        d[prog] = d.get(prog, 0) + n
+        d["TOTAL"] += n
+
+    for r in rows:
+        tri = r.get("triage") or {}
+        prog = (r.get("program") or tri.get("program") or "").strip().upper()
+        if prog not in progs:
+            progs.append(prog)
+            for k in ("students", "fch", "hons", "cr_registered", "cr_passed", "passed_all", "supps_pending",
+                      "aa_candidates", "at_or_past_np1", "decided_by_convener", "not_processed"):
+                out[k].setdefault(prog, 0)
+            for k, _ in STATS_CATEGORIES:
+                out["categories"][k].setdefault(prog, 0)
+        add("students", prog)
+        basis = tri.get("form_basis") or {}
+        if not tri:
+            add("not_processed", prog)
+            out["categories"]["OTHER"][prog] += 1
+            out["categories"]["OTHER"]["TOTAL"] += 1
+            continue
+        lens_pc = ((tri.get("lenses") or {}).get(lens_key) or {}).get("pc") or tri.get("pc") or ""
+        dec = (r.get("decision") or "").strip().upper()
+        code = lens_pc if dec in ("", "AGREE") else dec
+        if dec:
+            add("decided_by_convener", prog)
+        cat = _stats_category(code)
+        out["categories"][cat][prog] += 1
+        out["categories"][cat]["TOTAL"] += 1
+        if cat == "QUAL":
+            hons = basis.get("hons_now") or basis.get("hons_after_supps") or tri.get("hons") or ""
+            if hons == "FCH":
+                add("fch", prog)
+            elif hons == "HONS":
+                add("hons", prog)
+        add("cr_registered", prog, float(basis.get("cr_registered") or 0))
+        add("cr_passed", prog, float(tri.get("ccrp") or 0))
+        if not tri.get("ccyfailed") and not tri.get("suppdes"):
+            add("passed_all", prog)
+        if tri.get("suppdes"):
+            add("supps_pending", prog)
+        if tri.get("aa_course"):
+            add("aa_candidates", prog)
+        N = 5 if tri.get("aspect") else 4
+        if int(tri.get("eedur") or 0) >= N + 1 and float(tri.get("totalcr") or 0) < float(tri.get("rcurcr") or 0):
+            add("at_or_past_np1", prog)
+        lvl = _level_of(str(tri.get("ayos_crs") or ""))
+        out["levels"].setdefault(prog, {})
+        out["levels"][prog][lvl] = out["levels"][prog].get(lvl, 0) + 1
+    out["programmes"] = progs
+    return out
+
+
+def generate_department_stats_base64(payload_json: str) -> str:
+    """Department statistics workbook (.xlsx, base64): counts only, no student identifiers."""
+    import base64
+    import openpyxl
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter as ox_col_letter
+
+    payload = json.loads(payload_json)
+    lens_key = payload.get("lens_key", "eoy_exam")
+    st = department_stats(payload.get("rows", []), lens_key)
+    progs = [p for p in st["programmes"] if st["students"].get(p, 0) > 0]
+    cols = progs + ["TOTAL"]
+    wb = openpyxl.Workbook()
+    head_fill = PatternFill("solid", fgColor="003B5C")
+    font = Font(name="Montserrat", size=10)
+    bold = Font(name="Montserrat", size=10, bold=True)
+    head = Font(name="Montserrat", size=10, bold=True, color="FFFFFF")
+
+    def header(ws, values):
+        ws.append(values)
+        for i in range(1, len(values) + 1):
+            c = ws.cell(row=ws.max_row, column=i)
+            c.font, c.fill = head, head_fill
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+
+    def pct(a_, b_):
+        return round(100.0 * a_ / b_, 1) if b_ else None
+
+    # Sheet 1: standing by programme (section 4 of the HoD report)
+    ws = wb.active
+    ws.title = "Standing"
+    ws.append([f"Academic standing and progression, end of year {payload.get('year', '')}".strip()])
+    ws.cell(row=1, column=1).font = Font(name="Montserrat", size=12, bold=True)
+    ws.append(["Each student is counted once: your decision on the FEC page where you made one, otherwise FECCheck's code for the chosen FEC stage. QUAL with FCH or HONS counts as QUAL."])
+    ws.append([])
+    header(ws, ["Category"] + cols)
+    first_cat_row = ws.max_row + 1
+    for k, label in STATS_CATEGORIES:
+        ws.append([label] + [st["categories"][k].get(p, 0) for p in cols])
+    ws.append(["Total"] + [st["students"].get(p, 0) for p in cols])
+    for c in ws[ws.max_row]:
+        c.font = bold
+    last_cat_row = ws.max_row - 1
+    ws.column_dimensions["A"].width = 62
+    for i in range(2, len(cols) + 2):
+        ws.column_dimensions[ox_col_letter(i)].width = 11
+    chart = BarChart()
+    chart.type = "bar"
+    chart.grouping = "stacked"
+    chart.overlap = 100
+    chart.title = "Standing by programme"
+    data = Reference(ws, min_col=2, max_col=1 + len(progs), min_row=first_cat_row - 1, max_row=last_cat_row)
+    cats = Reference(ws, min_col=1, min_row=first_cat_row, max_row=last_cat_row)
+    chart.add_data(data, titles_from_data=True)
+    chart.set_categories(cats)
+    chart.height, chart.width = 10, 22
+    ws.add_chart(chart, f"A{ws.max_row + 3}")
+
+    # Sheet 2: headline figures (sections 1 to 3)
+    ws2 = wb.create_sheet("Headlines")
+    header(ws2, ["Measure"] + cols)
+    reg, pas = st["cr_registered"], st["cr_passed"]
+    good = {p: st["categories"]["QUAL"].get(p, 0) + st["categories"]["CONT"].get(p, 0) for p in cols}
+    rows_out = [
+        ("Undergraduate students reviewed", st["students"]),
+        ("Qualify (QUAL)", st["categories"]["QUAL"]),
+        ("  of whom first-class honours (FCH)", st["fch"]),
+        ("  of whom honours (HONS)", st["hons"]),
+        ("Distinctions (not awarded for BSc(Eng), FB9.2)", {p: 0 for p in cols}),
+        ("Qualify or continue without conditions (QUAL + CONT)", good),
+        ("  as % of students reviewed", {p: pct(good[p], st["students"].get(p, 0)) for p in cols}),
+        ("Credits registered this year (excluding LOA and practical training)", reg),
+        ("Credits passed this year (before supplementary and deferred results)", pas),
+        ("  credit pass rate %", {p: pct(pas.get(p, 0), reg.get(p, 0)) for p in cols}),
+        ("Students who passed every course they took", st["passed_all"]),
+        ("Students with supplementary or deferred examinations pending", st["supps_pending"]),
+        ("Possible Additional Assessment candidates (FECCheck)", st["aa_candidates"]),
+        ("Students at or beyond N+1 years with credits outstanding (FECCheck year count)", st["at_or_past_np1"]),
+        ("Students with a convener decision recorded on the FEC page", st["decided_by_convener"]),
+        ("Students not yet processed (counted as Other)", st["not_processed"]),
+    ]
+    for label, d in rows_out:
+        ws2.append([label] + [d.get(p, 0) if d.get(p) is not None else "" for p in cols])
+    ws2.column_dimensions["A"].width = 70
+    for i in range(2, len(cols) + 2):
+        ws2.column_dimensions[ox_col_letter(i)].width = 11
+
+    # Sheet 3: academic level on the CRS
+    ws3 = wb.create_sheet("Levels")
+    levels = sorted({l for d in st["levels"].values() for l in d})
+    header(ws3, ["Programme"] + [f"Level {l}" for l in levels] + ["Total"])
+    for p in progs:
+        d = st["levels"].get(p, {})
+        ws3.append([f"{p} {STATS_PROG_NAMES.get(p, '')}".strip()] + [d.get(l, 0) for l in levels] + [sum(d.values())])
+    ws3.column_dimensions["A"].width = 40
+
+    notes = wb.create_sheet("Notes")
+    for line in [
+        "Department statistics from the FEC page (local copy of Fred Nicolls's feccheck). Counts only: no names or student numbers are in this workbook.",
+        "Every EEE student in the loaded CRS is counted, whatever filter was on the page. Students not yet processed are counted under Other. Press Process All first.",
+        "Standing: your decision where you made one on the FEC page, otherwise FECCheck's code for the chosen FEC stage. Combined ODR codes (DJ..) are counted with their academic code. L codes (LCNT, LECR, LRCC, LRNN) are counted as leave of absence.",
+        "Credits: registered credits for the latest year on the CRS, leaving out courses cancelled by a leave of absence and 0-credit practical training. Passed credits as FECCheck counts them (50 or more, PA, UP, 50C), before supplementary and deferred results.",
+        "N+1: FECCheck counts EEE years from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 but never changes a code because of it.",
+        "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction applies only to BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3).",
+        "Postgraduate figures are not in the CRS undergraduate export and are not covered.",
+    ]:
+        notes.append([line])
+    notes.column_dimensions["A"].width = 140
+    for wsx in wb.worksheets:
+        for row in wsx.iter_rows():
+            for c in row:
+                if c.font is None or not c.font.bold:
+                    c.font = font
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+    buf = io.BytesIO()
+    wb.save(buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def department_stats_json(payload_json: str) -> str:
+    payload = json.loads(payload_json)
+    return json.dumps(_clean_for_json(department_stats(payload.get("rows", []), payload.get("lens_key", "eoy_exam"))))
 
 
 def run_browser_cohort_triage(

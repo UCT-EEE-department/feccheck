@@ -503,6 +503,8 @@ function updateExportBtnLabel() {
   btn.disabled = parsedStudents.length === 0 || !pyodideReady;
   const pf = document.getElementById("progFormBtn");
   if (pf) pf.disabled = btn.disabled;
+  const ds = document.getElementById("deptStatsBtn");
+  if (ds) ds.disabled = btn.disabled;
 }
 
 // ---------------------------------------------------------------------------
@@ -810,6 +812,52 @@ async function exportProgressionForm() {
   } catch (err) {
     console.error(err);
     showFecError("Progression form export failed: " + err.message);
+  } finally {
+    btn.textContent = origLabel;
+  }
+}
+
+// Department statistics for the HoD report (counts only; no names or student numbers leave the page)
+async function exportDepartmentStats() {
+  if (!pyodideReady || !parsedStudents.length) return;
+  const btn = document.getElementById("deptStatsBtn");
+  const origLabel = btn.textContent;
+  try {
+    const all = parsedStudents.slice();
+    const missing = all.filter((s) => !triageById[s.campusId] || !triageById[s.campusId].lenses || !triageById[s.campusId].form_basis);
+    const CHUNK = 25;
+    for (let start = 0; start < missing.length; start += CHUNK) {
+      btn.textContent = `⏳ Checking students (${Math.min(start + CHUNK, missing.length)}/${missing.length})…`;
+      await new Promise((r) => setTimeout(r, 15));
+      const slice = missing.slice(start, start + CHUNK);
+      pyodide.globals.set("_js_ds_crs", slice.map((s) => s.rawBlock).join("\n"));
+      pyodide.globals.set("_js_ds_deltas", JSON.stringify(activeDeltaState.entries || []));
+      const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_ds_crs, "eoy-exam", _js_ds_deltas)`));
+      triageById = { ...triageById, ...(res.by_id || {}) };
+    }
+    if (missing.length) { await saveTriageToIdb(currentCrsCacheKey, triageById); updateProcessAllBtn(); }
+    if (!openpyxlLoaded) { btn.textContent = "⏳ Loading Excel writer…"; await ensureOpenpyxl(); }
+    btn.textContent = "⏳ Building statistics…";
+    const rows = all.map((s) => ({
+      program: s.program,
+      decision: (getStudentConvenorEntry(s.campusId).decision || "").toUpperCase(),
+      triage: triageById[s.campusId] || {}
+    }));
+    const yr = Math.max(...rows.map((r) => (r.triage.form_basis && r.triage.form_basis.cyear) || 0)) || "";
+    pyodide.globals.set("_js_ds_payload", JSON.stringify({ lens_key: activeLens, year: yr, rows }));
+    const b64 = await pyodide.runPythonAsync(`advise_student.generate_department_stats_base64(_js_ds_payload)`);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `EEE_Department_FEC_Statistics_${activeLens}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error(err);
+    showFecError("Department statistics failed: " + err.message);
   } finally {
     btn.textContent = origLabel;
   }

@@ -30,3 +30,12 @@ assert "EEE4022S" in c2 and "EEE4022F" not in c2 and "If you do not pass it" in 
 pb = tri["ABCDEF002"]["form_basis"]["plan_next_year"]
 assert "PHY1015F" in pb["S1"] and "PHY1015F" in pb["repeat_courses_used"]
 print("OK concession")
+rows = [{"program": v["program"], "decision": "", "triage": v} for v in tri.values()]
+st = a.department_stats(rows)
+assert st["students"]["TOTAL"] == 2 and st["categories"]["FECR"]["EB011"] == 1 and st["categories"]["RENN"]["EB011"] == 1
+assert st["cr_registered"]["TOTAL"] == 284 and st["cr_passed"]["TOTAL"] == 116
+x = base64.b64decode(a.generate_department_stats_base64(json.dumps({"rows": rows, "year": 2026})))
+import zipfile
+z = zipfile.ZipFile(io.BytesIO(x))
+assert not any(b"ABCDEF" in z.read(n) or b"DOE" in z.read(n) for n in z.namelist()), "identifier leaked"
+print("OK stats")
