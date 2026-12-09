@@ -781,7 +781,14 @@ def _assemble_lenses(
         my_code = str(pcs_ps2["pc"])
         my_msg = f"Mid-Year Risk: even passing all Sem 2 yields {my_code} ({pcs_ps2['pmess']})"
 
-    def _pack(code: str, msg: str, ref_pcs: Dict[str, Any], alt_code: str = "", alt_msg: str = "") -> Dict[str, Any]:
+    def _pack(
+        code: str,
+        msg: str,
+        ref_pcs: Dict[str, Any],
+        alt_code: str = "",
+        alt_msg: str = "",
+        alt_pcs: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         return {
             "pc": str(code),
             "pmess": str(msg or ""),
@@ -790,13 +797,14 @@ def _assemble_lenses(
             "gpa": round(float(ref_pcs["gpa"]), 2),
             "alt_pc": str(alt_code),
             "alt_pmess": str(alt_msg),
+            "alt_ccrp": float(alt_pcs["ccrp"]) if alt_pcs is not None else None,
         }
 
     return {
-        "eoy_exam": _pack(pcres["pc"], pcres["pmess"], pcs_curr, pcsp["pc"], pcsp["pmess"]),
-        "eoy_final": _pack(pcres["eoy_final_code"], pcres["eoy_final_message"], pcs_curr, pcsp["pc"], pcsp["pmess"]),
-        "cleanup": _pack(cl_code, cl_msg, pcs_py, pcs_curr["pc"], pcs_curr["pmess"]),
-        "midyear": _pack(my_code, my_msg, pcs_ps2, pcs_pspremb["pc"], pcs_pspremb["pmess"]),
+        "eoy_exam": _pack(pcres["pc"], pcres["pmess"], pcs_curr, pcsp["pc"], pcsp["pmess"], pcsp),
+        "eoy_final": _pack(pcres["eoy_final_code"], pcres["eoy_final_message"], pcs_curr, pcsp["pc"], pcsp["pmess"], pcsp),
+        "cleanup": _pack(cl_code, cl_msg, pcs_py, pcs_curr["pc"], pcs_curr["pmess"], pcs_curr),
+        "midyear": _pack(my_code, my_msg, pcs_ps2, pcs_pspremb["pc"], pcs_pspremb["pmess"], pcs_pspremb),
         "curr": _pack(pcs_curr["pc"], pcs_curr["pmess"], pcs_curr),
         "py": _pack(pcs_py["pc"], pcs_py["pmess"], pcs_py),
         "ps2": _pack(pcs_ps2["pc"], pcs_ps2["pmess"], pcs_ps2),
@@ -1058,6 +1066,7 @@ def build_audit_dict(
             "actual_pmess": pcs["pmess"],
             "pcsp_pc": pcsp["pc"],
             "pcsp_pmess": pcsp["pmess"],
+            "pcsp_ccrp": float(pcsp["ccrp"]),
             "fec_decision_pc": pcres["pc"],
             "fec_decision_pmess": pcres["pmess"],
             "djpp_flag": bool(pcres.get("djpp_flag", False)),

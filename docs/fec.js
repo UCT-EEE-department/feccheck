@@ -1818,6 +1818,19 @@ function renderDashboard(audit, hasSim) {
   const framing = actionFraming(mainPc);
   const lensTitle = LENS_INFO[activeLens]?.title || activeLens;
 
+  let vs2Title = "Supps / DE Passed (pcsp)";
+  let vs2Pc = s.pcsp_pc || "";
+  let vs2Cr = s.pcsp_ccrp ?? audit.lenses?.eoy_exam?.alt_ccrp ?? "-";
+  if (activeLens === "cleanup" || activeLens === "py") {
+    vs2Title = "Pass All Registered (PY)";
+    vs2Pc = audit.lenses?.cleanup?.pc || "";
+    vs2Cr = audit.lenses?.py?.ccrp ?? "-";
+  } else if (activeLens === "midyear" || activeLens === "ps2") {
+    vs2Title = "Pass Sem 2 (PS2)";
+    vs2Pc = audit.lenses?.ps2?.pc || "";
+    vs2Cr = audit.lenses?.ps2?.ccrp ?? "-";
+  }
+
   document.getElementById("heroDecision").innerHTML = `
     <div class="decision-card ${framing.cardCls}">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
@@ -1837,8 +1850,8 @@ function renderDashboard(audit, hasSim) {
           <div><span class="badge ${pcBadgeClass(s.actual_pc)}">${escapeHtml(s.actual_pc)}</span> <span style="color:#475569;">(${s.ccrp} cr)</span></div>
         </div>
         <div class="vs-box">
-          <div style="color:#475569; font-size:0.71rem; text-transform:uppercase;">Pass All Registered (PY)</div>
-          <div><span class="badge ${pcBadgeClass(audit.lenses?.cleanup?.pc || "")}">${escapeHtml(audit.lenses?.cleanup?.pc || "-")}</span> <span style="color:#475569;">(${audit.lenses?.py?.ccrp ?? "-"} cr)</span></div>
+          <div style="color:#475569; font-size:0.71rem; text-transform:uppercase;">${escapeHtml(vs2Title)}</div>
+          <div><span class="badge ${pcBadgeClass(vs2Pc)}">${escapeHtml(vs2Pc || "-")}</span> <span style="color:#475569;">(${vs2Cr} cr)</span></div>
         </div>
       </div>
     </div>
