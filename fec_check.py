@@ -1156,7 +1156,7 @@ class FECCheck:
                 pc = 'FECP' # Possible to continue with passing supps
                 pmess = f"FECR ({pcs['pmess']}) OR CONT({pcsp['pmess']})"
             elif pcs['pc'] == 'RENN' and pcsp['pc'] == 'FECR': 
-                pc = 'FECP' # Possible to FECR with passing supps
+                pc = 'SUPP' # Must appeal in case supps fail (cannot exclude from FECP)
                 pmess = f"RENN ({pcs['pmess']}) OR FECR({pcsp['pmess']})"
             else:
                 # Debugging hook
@@ -1223,7 +1223,7 @@ class FECCheck:
             eoy_exam_code = 'FECP'
             eoy_exam_message = f"FECR ({pcs['pmess']}) OR CONT ({pcsp['pmess']})"
         elif pcs['pc'] == 'RENN' and pcsp['pc'] == 'FECR':
-            eoy_exam_code = 'FECP'
+            eoy_exam_code = 'SUPP'
             eoy_exam_message = f"RENN ({pcs['pmess']}) OR FECR ({pcsp['pmess']})"
             
         # --- Stage 6: EOY Final ---
