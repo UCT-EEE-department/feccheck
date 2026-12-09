@@ -68,6 +68,10 @@
           <button class="secondary small" id="assumePassAllBtn" onclick="toggleAssumeAllCurrentPassed()" disabled>
             Assume Current/Pending Passed
           </button>
+          <label style="font-size:0.82rem; display:inline-flex; align-items:center; gap:0.3rem;" title="Treat the student as on leave of absence (as if the CRS had a 'Leave of Absence as of' line). FECCheck then gives LCNT if every course is on leave, or applies HALF the annual threshold with L codes. The half threshold is FECCheck's rule, not a confirmed Handbook rule.">
+            <input type="checkbox" id="leaveRuleCheck" onchange="rerunAudit()" disabled />
+            Leave of absence rule (FECCheck 0.5× threshold)
+          </label>
           <button class="secondary small" id="resetSimBtn" onclick="resetOverrides()" disabled>
             Reset Overrides
           </button>
@@ -94,7 +98,7 @@
         </div>
 
         <div class="card">
-          <h2>Current / Most Recent Year Courses <span style="font-weight:400; font-size:0.82rem; color:#475569;">(Click Pass/Fail to test What-Ifs &amp; unlock prerequisites)</span></h2>
+          <h2>Current / Most Recent Year Courses <span style="font-weight:400; font-size:0.82rem; color:#475569;">(Click Pass/Fail/LOA to test What-Ifs &amp; unlock prerequisites)</span></h2>
           <div id="currentCoursesTable"></div>
 
           <h3>FECCheck Progression Scenarios</h3>
@@ -211,6 +215,6 @@
     </div>
   </main>
 
-  <script src="./app.js?v=20261203a"></script>
+  <script src="./app.js?v=20261209loa"></script>
 </body>
 </html>

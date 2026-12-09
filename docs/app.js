@@ -18,6 +18,7 @@ let currentAuditPayload = null;
 let proposedSet = new Set();
 let passOverrides = new Set();
 let failOverrides = new Set();
+let loaOverrides = new Set();   // courses simulated as cancelled under a leave of absence (CRS mark/symbol "LOA")
 let assumeAllPassed = false;
 
 // ---------------------------------------------------------------------------
@@ -115,7 +116,7 @@ async function initEngine() {
     pill.textContent = "Loading FECCheck rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261203a";
+    const v = "?v=20261209loa";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -349,6 +350,9 @@ async function onStudentSelected() {
   proposedSet = new Set();
   passOverrides = new Set();
   failOverrides = new Set();
+  loaOverrides = new Set();
+  document.getElementById("leaveRuleCheck").checked = false;
+  document.getElementById("leaveRuleCheck").disabled = false;
   assumeAllPassed = false;
   document.getElementById("asProgramSelect").value = "";
   document.getElementById("asProgramSelect").disabled = false;
@@ -388,6 +392,8 @@ async function rerunAudit(autoSeedCourses = false) {
     as_program: asProg,
     pass_courses: Array.from(passOverrides),
     fail_courses: Array.from(failOverrides),
+    loa_courses: Array.from(loaOverrides),
+    apply_leave_rule: document.getElementById("leaveRuleCheck").checked,
     propose_courses: Array.from(proposedSet),
     course_titles: courseTitlesMap
   }));
@@ -402,6 +408,8 @@ advise_student.run_browser_audit(
     fail_courses=_req["fail_courses"],
     propose_courses=_req["propose_courses"],
     course_titles=_req["course_titles"],
+    loa_courses=_req["loa_courses"],
+    apply_leave_rule=bool(_req["apply_leave_rule"]),
 )
 `);
   const parsed = JSON.parse(resJson);
@@ -431,7 +439,7 @@ function toggleAssumeAllCurrentPassed() {
   failOverrides = new Set();
   if (assumeAllPassed) {
     for (const r of currentAuditPayload.audit.current_year_courses) {
-      if (r.status !== "Passed" && r.status !== "Failed") {
+      if (r.status !== "Passed" && r.status !== "Failed" && r.status !== "Leave of absence" && !loaOverrides.has(r.course)) {
         passOverrides.add(r.course);
       }
     }
@@ -451,12 +459,19 @@ function toggleCourseOverride(code, mode) {
   updateAssumeBtnLabel();
   if (mode === "pass") {
     failOverrides.delete(code);
+    loaOverrides.delete(code);
     if (passOverrides.has(code)) passOverrides.delete(code);
     else passOverrides.add(code);
   } else if (mode === "fail") {
     passOverrides.delete(code);
+    loaOverrides.delete(code);
     if (failOverrides.has(code)) failOverrides.delete(code);
     else failOverrides.add(code);
+  } else if (mode === "loa") {
+    passOverrides.delete(code);
+    failOverrides.delete(code);
+    if (loaOverrides.has(code)) loaOverrides.delete(code);
+    else loaOverrides.add(code);
   }
   rerunAudit();
 }
@@ -464,6 +479,8 @@ function toggleCourseOverride(code, mode) {
 function resetOverrides() {
   passOverrides = new Set();
   failOverrides = new Set();
+  loaOverrides = new Set();
+  document.getElementById("leaveRuleCheck").checked = false;
   assumeAllPassed = false;
   document.getElementById("asProgramSelect").value = "";
   updateAssumeBtnLabel();
@@ -482,6 +499,10 @@ function escapeHtml(s) {
 }
 
 function pcBadgeClass(pc) {
+  // Leave of absence codes (ODR L codes, FECCheck leave branch)
+  if (pc === "LCNT") return "green";
+  if (pc === "LQUA") return "blue";
+  if (pc === "LSUP" || pc === "LECP" || pc === "LFCC" || pc === "LEAV") return "amber";
   if (pc === "QUAL" || pc === "FCH" || pc === "HONS") return "blue";
   if (pc === "CONT" || pc === "POTA" || pc === "POTS" || pc === "POTA/POTS") return "green";
   if (pc === "SUPP" || pc === "FECP" || pc === "QUAS") return "amber";
@@ -546,6 +567,19 @@ function renderStandingAndAudit() {
   if (s.aa_course && s.aa_course !== "None") {
     banners += `<div class="banner warn"><strong>Additional Assessment Eligible:</strong> Student is blocked from graduating by a single failed exam course (<code>${escapeHtml(s.aa_course)}</code>). Flag for FEC Additional Assessment!</div>`;
   }
+  const loa = audit.loa_whatif;
+  if (loa) {
+    const alt = loa.alternative || {};
+    const altLine = alt.fec_decision_pc
+      ? `<br>With the leave of absence rule ${alt.leave_rule_applied ? "<strong>on</strong>" : "<strong>off</strong>"}, FECCheck would give <span class="badge ${pcBadgeClass(alt.fec_decision_pc)}">${escapeHtml(alt.fec_decision_pc)}</span> (${escapeHtml(alt.fec_decision_pmess || "")}).`
+      : "";
+    const ruleLine = loa.crs_leave_line
+      ? "The CRS already shows a <em>Leave of Absence as of</em> line, so FECCheck's leave of absence rule applies anyway."
+      : (loa.leave_rule_applied
+          ? "Leave of absence rule <strong>on</strong>: FECCheck codes the student LCNT if every course is on leave, otherwise it applies half the annual threshold and gives an L code (LCNT, LECR, LRNN). That halving is FECCheck's rule for a semester's leave; no Handbook rule setting a pro-rata threshold has been confirmed, so check FB8.10 before relying on it."
+          : "Leave of absence rule <strong>off</strong>: the cancelled courses count as neither passed nor failed, and the full annual threshold still applies.");
+    banners += `<div class="banner warn"><strong>Leave of Absence What-If:</strong> ${loa.courses.length ? loa.courses.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ") + ` cancelled (${loa.credits_cancelled} cr).` : "No courses marked LOA."} ${ruleLine}${altLine}</div>`;
+  }
   banners += `<div class="banner info"><strong>Honours Status:</strong> ${escapeHtml(s.honours_eligibility)}</div>`;
   if (p.comments) {
     banners += `<div style="font-size:0.82rem; color:#475569; margin-top:0.35rem;"><strong>Spec &amp; Equivalencies Trace:</strong> ${escapeHtml(p.comments)}</div>`;
@@ -556,7 +590,8 @@ function renderStandingAndAudit() {
   const currRows = audit.current_year_courses.map((r) => {
     const isP = passOverrides.has(r.course);
     const isF = failOverrides.has(r.course);
-    const stCls = r.status === "Passed" ? "green" : (r.status === "Failed" ? "red" : "amber");
+    const isL = loaOverrides.has(r.course);
+    const stCls = r.status === "Passed" ? "green" : (r.status === "Failed" ? "red" : (r.status === "Leave of absence" ? "blue" : "amber"));
     return `<tr>
       <td><code>${escapeHtml(r.course)}</code></td>
       <td>${escapeHtml(r.title)}</td>
@@ -566,6 +601,7 @@ function renderStandingAndAudit() {
       <td>
         <button class="secondary small ${isP ? "active-ovr" : ""}" onclick="toggleCourseOverride('${r.course}','pass')">Sim Pass</button>
         <button class="secondary small ${isF ? "active-ovr" : ""}" onclick="toggleCourseOverride('${r.course}','fail')">Sim Fail</button>
+        <button class="secondary small ${isL ? "active-ovr" : ""}" title="Cancel this course under a leave of absence (CRS mark LOA): not passed, not failed, no credits" onclick="toggleCourseOverride('${r.course}','loa')">Sim LOA</button>
       </td>
     </tr>`;
   }).join("");
@@ -893,8 +929,8 @@ function renderCertificate() {
   const nowStr = new Date().toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" });
 
   const isClean = concessions.length === 0 && pv.course_checks.length > 0;
-  const simNote = (passOverrides.size || failOverrides.size)
-    ? ` (Simulated What-If overrides active — Pass: ${Array.from(passOverrides).join(", ") || "none"}; Fail: ${Array.from(failOverrides).join(", ") || "none"})`
+  const simNote = (passOverrides.size || failOverrides.size || loaOverrides.size)
+    ? ` (Simulated What-If overrides active — Pass: ${Array.from(passOverrides).join(", ") || "none"}; Fail: ${Array.from(failOverrides).join(", ") || "none"}; LOA: ${Array.from(loaOverrides).join(", ") || "none"}${document.getElementById("leaveRuleCheck").checked ? ", leave of absence rule on" : ""})`
     : "";
 
   const courseRows = pv.course_checks.map((chk) => {
@@ -984,6 +1020,7 @@ async function copyCertificateText() {
     `UCT EEE PROVISIONAL REGISTRATION SUMMARY — BACKSEAT (${regYear})`,
     `Student: ${p.name} (${p.campus_id}) | Programme: ${p.program_code} | Entry: ${p.first_eee_reg}`,
     `FECCheck Standing: ${s.fec_decision_pc} | EEE Credits: ${s.totalcr}/${s.rcurcr} | GPA: ${s.gpa.toFixed(2)}%`,
+    ...(audit.loa_whatif ? [`Leave of absence (what-if): ${audit.loa_whatif.courses.join(", ") || "none"} cancelled; leave of absence rule ${audit.loa_whatif.leave_rule_applied ? "on" : "off"}`] : []),
     ``,
     `Proposed ${regYear} Courses (${pv.total_proposed_credits} cr: S1=${pv.s1_credits}, S2=${pv.s2_credits}):`,
     ...pv.course_checks.map((c) => `  - ${c.course} (${c.credits} cr): ${c.prereqs_ok && c.coreqs_ok ? "OK" : "CONCESSION NEEDED"}`),

@@ -350,8 +350,17 @@ def apply_custom_overrides(
     pass_courses: Optional[List[str]] = None,
     fail_courses: Optional[List[str]] = None,
     add_courses: Optional[List[str]] = None,
+    loa_courses: Optional[List[str]] = None,
+    leave_message: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Clone `strec` and apply optional program override or custom course simulations."""
+    """Clone `strec` and apply optional program override or custom course simulations.
+
+    loa_courses: current-year courses to mark as cancelled under a leave of absence,
+    exactly as the CRS shows them (mark 'LOA', symbol 'LOA', 0 credits earned).
+    leave_message: if given (and the CRS has no 'Leave of Absence as of' line already),
+    the student is treated as on leave, which switches FECCheck to its leave-of-absence
+    branch (LCNT, or LEAV codes with the 0.5x single-semester thresholds).
+    """
     out = {
         "sinfo": list(strec["sinfo"]),
         "ystats": strec["ystats"].copy(deep=True),
@@ -419,6 +428,20 @@ def apply_custom_overrides(
                 srec_df.loc[mask, "perc"] = "UF"
                 srec_df.loc[mask, "symbol"] = "F"
                 srec_df.loc[mask, "cre"] = 0.0
+
+    if loa_courses:
+        for raw in loa_courses:
+            code = raw.strip().upper()
+            if not code:
+                continue
+            mask = (srec_df["course"] == code) & (srec_df["yt"] == cyear)
+            if mask.any():
+                srec_df.loc[mask, "perc"] = "LOA"
+                srec_df.loc[mask, "symbol"] = "LOA"
+                srec_df.loc[mask, "cre"] = 0.0
+
+    if leave_message and not out.get("leavmess"):
+        out["leavmess"] = leave_message
 
     out["srec"] = srec_df
     return out
@@ -850,7 +873,10 @@ def build_audit_dict(
 
     # Current year registrations
     curr_reg_df = srec[srec["yt"] == cyear].copy()
-    curr_reg_codes = set(curr_reg_df["course"].astype(str).tolist())
+    # Courses cancelled under a leave of absence (CRS mark/symbol LOA) are not active registrations
+    _is_loa = (curr_reg_df["symbol"].astype(str).str.strip() == "LOA") | (curr_reg_df["perc"].astype(str).str.strip() == "LOA")
+    loa_reg_codes = set(curr_reg_df.loc[_is_loa, "course"].astype(str).tolist())
+    curr_reg_codes = set(curr_reg_df.loc[~_is_loa, "course"].astype(str).tolist())
 
     srecp_df, _ = feco.getsrecp(srec)
     passed_codes = set(srecp_df["course"].astype(str).tolist())
@@ -885,7 +911,10 @@ def build_audit_dict(
                 "code": req,
                 "title": course_titles.get(req, req),
                 "credits": cr,
-                "status": f"Registered in {cyear}" + (f" (as {reg_as})" if reg_as and reg_as != req else "") if is_reg else "Outstanding (Not Registered)",
+                "status": (f"Registered in {cyear}" + (f" (as {reg_as})" if reg_as and reg_as != req else "")) if is_reg
+                else (f"Outstanding (leave of absence in {cyear})" if (req in loa_reg_codes or any(
+                    eq[0] == req and any(isinstance(a, str) and a in loa_reg_codes for a in eq[1:]) for eq in COURSE_EQUIVALENCIES
+                )) else "Outstanding (Not Registered)"),
                 "prereqs": prereq_str,
             }
             if is_reg:
@@ -989,6 +1018,8 @@ def build_audit_dict(
         num_p = pd.to_numeric(perc, errors="coerce")
         if (pd.notna(num_p) and num_p >= 50) or perc in {"PA", "UP", "50C", "CX", "EX", "CR"}:
             st_label = "Passed"
+        elif perc == "LOA" or sym == "LOA":
+            st_label = "Leave of absence"
         elif (perc.endswith("S") and len(perc) > 1) or sym == "FS" or perc in {"DE", "OS", "OSS"}:
             st_label = "Pending (Supp/DE/OS)"
         elif perc == "" and sym == "":
@@ -1157,6 +1188,20 @@ def render_audit_markdown(audit: Dict[str, Any], student_mode: bool = False) -> 
     lines.append(f"- **N+1 Pace** (`N={s['N']}`, `{s['rem_years_np1']}` yrs left after `{p['current_year']}`): `{s['np1crpy']}` cr/yr | **N+2 Pace** (`{s['rem_years_np2']}` yrs left): `{s['np2crpy']}` cr/yr")
     lines.append(f"- **Additional Assessment (`aa_course`)**: `{s['aa_course']}`")
     lines.append(f"- **Pending Supps/DE (`suppdes`)**: `{', '.join(s['outstanding_supps']) or 'None'}` | **Failed in {p['current_year']}**: `{', '.join(s['failed_current_year']) or 'None'}`")
+    loa = audit.get("loa_whatif")
+    if loa:
+        lines.append(
+            f"- **Leave of Absence What-If**: courses cancelled `{', '.join(loa['courses']) or 'None'}` "
+            f"({loa['credits_cancelled']:.0f} cr) | Leave-of-absence rule applied: `{'Yes' if loa['leave_rule_applied'] else 'No'}`"
+            + (" (CRS already shows a Leave of Absence line)" if loa.get("crs_leave_line") else "")
+        )
+        alt = loa.get("alternative") or {}
+        if alt:
+            lines.append(
+                f"  - With the leave-of-absence rule {'applied' if alt['leave_rule_applied'] else 'not applied'}: "
+                f"**`{alt['fec_decision_pc']}`** (`{alt['fec_decision_pmess']}`). The 0.5x single-semester threshold is FECCheck's rule; "
+                "no Handbook rule setting a pro-rata threshold has been confirmed."
+            )
     lines.append("")
 
     lines.append("## 3. Certification (`tcert`)")
@@ -1635,6 +1680,9 @@ def get_catalog_metadata() -> str:
     })
 
 
+LOA_WHATIF_MESSAGE = "Leave of absence (BACKSEAT what-if)"
+
+
 def run_browser_audit(
     raw_crs_excerpt: str,
     as_program: Optional[str] = None,
@@ -1645,6 +1693,9 @@ def run_browser_audit(
     phase: str = "eoy-exam",
     course_titles: Optional[Dict[str, str]] = None,
     delta_entries: Optional[List[Dict[str, str]]] = None,
+    loa_courses: Optional[List[str]] = None,
+    apply_leave_rule: bool = False,
+    _skip_loa_alt: bool = False,
 ) -> str:
     """
     Browser/Pyodide entry point: parse a single student's CRS excerpt locally in memory,
@@ -1673,7 +1724,10 @@ def run_browser_audit(
         pass_courses=pass_courses or [],
         fail_courses=fail_courses or [],
         add_courses=add_courses or [],
+        loa_courses=loa_courses or [],
+        leave_message=LOA_WHATIF_MESSAGE if apply_leave_rule else None,
     )
+    crs_leave_line = bool(records[0].get("leavmess"))
 
     orig_prog = str(target["sinfo"][3]).strip()
     if orig_prog not in EEE_PROGS:
@@ -1755,6 +1809,44 @@ def run_browser_audit(
                         "category": "Elective (48cr basket)",
                         "note": f"{grp['earned_credits']:.0f}/{grp['required_credits']} cr earned{map_note}",
                     })
+
+    # Leave of absence what-if: report the standing under both readings so the
+    # advisor can see what Fred's leave-of-absence branch changes.
+    loa_clean = sorted({c.strip().upper() for c in (loa_courses or []) if c.strip()})
+    if (loa_clean or apply_leave_rule) and not _skip_loa_alt:
+        alt: Dict[str, Any] = {}
+        if not crs_leave_line:
+            alt_json = json.loads(run_browser_audit(
+                raw_crs_excerpt,
+                as_program=as_program,
+                pass_courses=pass_courses,
+                fail_courses=fail_courses,
+                add_courses=add_courses,
+                propose_courses=None,
+                phase=phase,
+                course_titles=course_titles,
+                delta_entries=delta_entries,
+                loa_courses=loa_courses,
+                apply_leave_rule=not apply_leave_rule,
+                _skip_loa_alt=True,
+            ))
+            if "audit" in alt_json:
+                st = alt_json["audit"]["standing"]
+                alt = {
+                    "leave_rule_applied": not apply_leave_rule,
+                    "fec_decision_pc": st.get("fec_decision_pc"),
+                    "fec_decision_pmess": st.get("fec_decision_pmess"),
+                    "ccrp": st.get("ccrp"),
+                }
+        audit["loa_whatif"] = {
+            "courses": loa_clean,
+            "credits_cancelled": float(sum(
+                r["crt"] for r in audit["current_year_courses"] if r["course"].upper() in loa_clean
+            )),
+            "leave_rule_applied": bool(apply_leave_rule or crs_leave_line),
+            "crs_leave_line": crs_leave_line,
+            "alternative": alt,
+        }
 
     # Generate POPIA-anonymised markdown audit for 1-click AI handoff
     anon_copy = json.loads(json.dumps(_clean_for_json(audit)))

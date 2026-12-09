@@ -261,7 +261,8 @@ class FECCheck:
         srec_df = strec['srec'].copy(deep=True)
 
         cyear = strec['ystats']['yr'].max()
-        pip = srec_df['yt'] == cyear
+        # Courses cancelled under a leave of absence (LOA) cannot be passed
+        pip = (srec_df['yt'] == cyear) & (srec_df['symbol'].astype(str).str.strip() != 'LOA')
         
         srec_df.loc[pip, 'perc'] = 'PA'
         srec_df.loc[pip, 'symbol'] = 'PA'
@@ -278,7 +279,7 @@ class FECCheck:
         cyear = strec['ystats']['yr'].max()
         pip = srec_df['yt'] == cyear
         course_suffixes = srec_df['course'].str[7]
-        pip = pip & course_suffixes.isin(['S', 'C'])
+        pip = pip & course_suffixes.isin(['S', 'C']) & (srec_df['symbol'].astype(str).str.strip() != 'LOA')
         
         srec_df.loc[pip, 'perc'] = 'PA'
         srec_df.loc[pip, 'symbol'] = 'PA'
