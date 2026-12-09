@@ -19,8 +19,14 @@ wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
 assert wb.sheetnames == ["Progression_Form", "Notes"] and wb["Progression_Form"].max_row == 3
 print("OK")
 c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
-assert "EEE2044S (16 credits)" in c and "at least 112 credits in 2027" in c and "excluded (RENN)" in c and "—" not in c
-fin = dict(tri["ABCDEF001"]["form_basis"], cmissing=["EEE4022F"], ccyfailed=["EEE4022F"])
+assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "excluded (RENN)" in c and "\u2014" not in c
+pl = tri["ABCDEF001"]["form_basis"]["plan_next_year"]
+assert pl["s1_credits"] <= 60 and pl["s2_credits"] <= 60 and pl["credits"] <= 120
+assert "EEE4022F" not in pl["S1"] + pl["S2"]
+fin = dict(tri["ABCDEF001"]["form_basis"], totalcr=520.0, cmissing=["EEE4022F"], ccyfailed=["EEE4022F"],
+           plan_next_year=a.plan_next_year({"EEE3099S", "EEE4117F", "EEE4118F", "EEE4119F"}, ["EEE4022F"], "EB011", 2023, attempted={"EEE4022F"}))
 c2 = a.concession_instruction(fin, "FECC")
 assert "EEE4022S" in c2 and "EEE4022F" not in c2 and "If you do not pass it" in c2
+pb = tri["ABCDEF002"]["form_basis"]["plan_next_year"]
+assert "PHY1015F" in pb["S1"] and "PHY1015F" in pb["repeat_courses_used"]
 print("OK concession")

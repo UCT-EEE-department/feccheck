@@ -2259,7 +2259,17 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
     aspect = bool(pcs["aspect"])
     sinfo = list(strec.get("sinfo", []))
     crs_finalist = len(sinfo) > 9 and str(sinfo[9]).strip().lower() == "finalist"
+    program = str(sinfo[3]).strip().upper() if len(sinfo) > 3 else ""
+    try:
+        srecp_df, _ = feco.getsrecp(strec["srec"])
+        passed = set(srecp_df["course"].astype(str).str.strip().str.upper())
+        attempted = set(strec["srec"]["course"].astype(str).str.strip().str.upper())
+        plan = plan_next_year(passed, list(pcs["cmissing"]), program, int(pcs["yfdreg"]),
+                              attempted=attempted, rcurcr=int(pcs["rcurcr"]))
+    except Exception as exc:  # never let planning break the FEC page
+        plan = {"error": str(exc)}
     return {
+        "plan_next_year": plan,
         "program": str(sinfo[3]).strip().upper() if len(sinfo) > 3 else "",
         "cyear": cyear,
         "N": 5 if aspect else 4,
@@ -2323,56 +2333,231 @@ def _course_list(codes: List[str]) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
+
+# Department guideline for a student on conditions (Yunus Abdul Gaffar's wording, Dec 2026):
+# register for no more than 120 credits a year and 60 in either semester. Not a Handbook rule.
+GUIDE_MAX_YEAR_CREDITS = 120
+GUIDE_MAX_SEM_CREDITS = 60
+_NO_PLAN = {"EEE1000X", "EEE3000X", "COMPSTUD"}
+# 2027 repeat courses that run in the other semester (Robyn's course planner, planner_rules.json,
+# from the 2027 draft test timetable). Used only for a course the student has attempted before.
+REPEAT_COURSES_2027 = {
+    "PHY1013S": "PHY1015F", "PHY1015S": "PHY1015F", "MAM1021S": "MAM1021F", "MAM1024S": "MAM1024F",
+    "MAM2084S": "MAM2084F", "MAM1020F": "MAM1020S", "MEC1009F": "MEC1009S", "MEC2053F": "MEC2053S",
+    "MEC2047F": "MEC2053S", "CSC1015F": "CSC1015S", "PHY1012F": "PHY1012S", "PHY1014F": "PHY1014S",
+    "MAM2083F": "MAM2083S", "MAM2085F": "MAM2085S",
+}
+
+
+def _curriculum_year(code: str, program: str) -> int:
+    """Curriculum year of a course for this programme, from Fred's timetable_schedule.json."""
+    global _CURR_YEAR_CACHE
+    try:
+        _CURR_YEAR_CACHE
+    except NameError:
+        _CURR_YEAR_CACHE = {}
+        try:
+            rows = json.loads((FECCHECK_DIR / "timetable_schedule.json").read_text(encoding="utf-8"))
+        except Exception:
+            rows = []
+        for r in rows:
+            try:
+                yr = int(str(r.get("year", "")).strip()[0])
+            except Exception:
+                continue
+            key = (str(r.get("program", "")).upper(), str(r.get("course_code", "")).upper())
+            _CURR_YEAR_CACHE[key] = min(yr, _CURR_YEAR_CACHE.get(key, 9))
+    y = _CURR_YEAR_CACHE.get((program, code))
+    if y is None:
+        try:
+            y = int(code[3])  # course level digit, e.g. EEE3088F -> 3
+        except Exception:
+            y = 9
+    return y
+
+
+def _prereqs_met(code: str, passed: Set[str]) -> bool:
+    rule = find_prereq_rule(code)
+    if not rule:
+        return True
+    for item in rule:
+        opts = item if isinstance(item, (list, tuple)) else [item]
+        if not any(is_req_token_satisfied(str(o), passed)[0] for o in opts):
+            return False
+    return True
+
+
+def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: int,
+                   max_year: int = GUIDE_MAX_YEAR_CREDITS, max_sem: int = GUIDE_MAX_SEM_CREDITS,
+                   attempted: Optional[Set[str]] = None, rcurcr: int = 560) -> Dict[str, Any]:
+    """One-year registration for a student on conditions: outstanding courses, lowest
+    curriculum year first, prerequisites met (a Semester 1 course in the plan counts for
+    Semester 2), no lecture clash on the 2027 grid, within the credit caps. Never EEE4022F."""
+    std = program[:2] + "0" + program[3:] if len(program) >= 5 else program
+    wanted: List[str] = []
+    for m in cmissing:
+        m = str(m).strip().upper()
+        if m in _NO_PLAN or m.startswith(("ECNUM", "ECCRED")):
+            continue
+        # ASL1200S and CON2026S are core only on the 576-credit curriculum (2026 Handbook notes)
+        if m in ("ASL1200S", "CON2026S") and rcurcr < 576:
+            continue
+        c = _next_year_code(m, program)
+        if c not in wanted:
+            wanted.append(c)
+    # Electives still needed
+    spec = ([sp for sp in PROGRAM_SPECS if sp["code"] == std and sp["start_year"] <= yfdreg <= sp["end_year"]]
+            or [sp for sp in PROGRAM_SPECS if sp["code"] == std])
+    spec = spec[0] if spec else {}
+    elective_opts: List[str] = []
+    elect_needed = 0
+    for rule in spec.get("necore", []):
+        n_req, opts = int(rule[0]), list(rule[1:])
+        have = sum(1 for o in opts if is_req_token_satisfied(o, passed)[0])
+        elect_needed = max(elect_needed, n_req - have)
+        elective_opts += [o for o in opts if o not in elective_opts]
+    for rule in spec.get("cecore", []):
+        cr_req, opts = float(rule[0]), list(rule[1:])
+        have_cr = sum(float(COURSE_CREDITS.get(o, 16)) for o in opts if is_req_token_satisfied(o, passed)[0])
+        elect_needed = max(elect_needed, int(np.ceil(max(0.0, cr_req - have_cr) / 16.0)))
+        elective_opts += [o for o in opts if o not in elective_opts]
+
+    def sem_of(c: str) -> int:
+        return 1 if len(c) > 7 and c[7] in ("F", "A") else 2
+
+    attempted = {a_[:7] for a_ in (attempted or set())}
+    order = sorted(wanted, key=lambda c: (_curriculum_year(c, program), c[:7] not in attempted, sem_of(c), c))
+    # Pace: nothing more than one curriculum year ahead of the lowest outstanding year
+    lowest = min([_curriculum_year(c, program) for c in wanted] or [4])
+    ceiling = lowest + 1
+    plan = {1: [], 2: []}
+    cred = {1: 0.0, 2: 0.0}
+    later: List[Tuple[str, str]] = []
+
+    repeats_used: List[str] = []
+
+    def try_add(c: str) -> Optional[str]:
+        if _curriculum_year(c, program) > ceiling:
+            return f"a later year of the curriculum (after the year {lowest} and {lowest + 1} courses)"
+        why = _try_add(c)
+        alt = REPEAT_COURSES_2027.get(c)
+        if why and alt and c[:7] in attempted and alt not in plan[1] + plan[2]:
+            if _try_add(alt, check_clash=False) is None:
+                repeats_used.append(alt)
+                return None
+        return why
+
+    def _try_add(c: str, check_clash: bool = True) -> Optional[str]:
+        sem = sem_of(c)
+        cr = float(COURSE_CREDITS.get(c, COURSE_CREDITS.get(c[:7], 16)))
+        if cred[1] + cred[2] + cr > max_year:
+            return "over the year's credit limit"
+        if cred[sem] + cr > max_sem:
+            return f"over the Semester {sem} credit limit"
+        effective = set(passed) | (set(plan[1]) if sem == 2 else set())
+        if not _prereqs_met(c, effective):
+            return "prerequisites not yet met"
+        if check_clash and c not in ("EEE4022S", "EEE4124C", "EEE1000X", "EEE3000X"):
+            tt = check_timetable_clashes(plan[sem] + [c])
+            if any(c in " ".join(h["entries"]).upper() for h in tt["hard_clashes"]):
+                return "lecture clash on the 2027 timetable"
+        plan[sem].append(c)
+        cred[sem] += cr
+        return None
+
+    for c in order:
+        why = try_add(c)
+        if why:
+            later.append((c, why))
+    # Re-try deferred Semester 2 courses (a Semester 1 course may now be in the plan)
+    still: List[Tuple[str, str]] = []
+    for c, why in later:
+        if c not in plan[1] + plan[2]:
+            w2 = try_add(c) if why == "prerequisites not yet met" else why
+            if w2:
+                still.append((c, w2))
+    added_elect = 0
+    for o in elective_opts:
+        if added_elect >= elect_needed:
+            break
+        if is_req_token_satisfied(o, passed)[0] or o in plan[1] + plan[2]:
+            continue
+        if try_add(o) is None:
+            added_elect += 1
+    return {
+        "S1": plan[1], "S2": plan[2],
+        "s1_credits": cred[1], "s2_credits": cred[2], "credits": cred[1] + cred[2],
+        "deferred": [{"course": c, "reason": w} for c, w in still],
+        "electives_still_needed": max(0, elect_needed - added_elect),
+        "repeat_courses_used": repeats_used,
+        "max_year": max_year, "max_sem": max_sem,
+    }
+
+
+def _sem_sentence(label: str, codes: List[str], credits: float) -> str:
+    return f"{label}: {_course_list(codes)}, {credits:.0f} credits in all." if len(codes) > 1 else (
+        f"{label}: {_course_list(codes)}." if codes else "")
+
+
 def concession_instruction(basis: Dict[str, Any], code: str) -> str:
-    """Draft instruction to the student for an FECR, LECR, DJCR or FECC decision.
-    Plain sentences: what to register for, what to pass, and what happens if they do not."""
+    """Draft instruction to the student for an FECR, LECR, DJCR or FECC decision, in the style
+    of the Department's guideline (Yunus Abdul Gaffar): a credit target the student can reach,
+    the registration limits, and the outstanding courses lowest curriculum year first."""
     if code not in ("FECR", "LECR", "DJCR", "FECC"):
         return ""
     cyear = basis["cyear"]
     nyear = cyear + 1
-    prog = basis.get("program", "")
+    when = f"in {nyear}" if code != "LECR" else "in the year you return"
     need = max(0.0, basis["rcurcr"] - basis["totalcr"])
-    # Threshold for a returning student (FECCheck limits, 2026 Handbook FB8 thresholds)
+    # FB8.10(c) threshold for a returning student (2026 EBE Handbook)
     if basis.get("aspect"):
         thr = 96 if basis["rcurcr"] >= 576 else 92
     else:
         thr = 116 if basis["rcurcr"] >= 576 else 112
-    thr = int(min(thr, need)) if need > 0 else thr
-    repeats: List[str] = []
-    for c in basis.get("ccyfailed") or []:
-        nc = _next_year_code(str(c).strip().upper(), prog)
-        if nc not in repeats:
-            repeats.append(nc)
-    when = f"in {nyear}" if code != "LECR" else "in the year you return"
+    plan = basis.get("plan_next_year") or {}
+    s1, s2 = list(plan.get("S1") or []), list(plan.get("S2") or [])
+    planned = float(plan.get("credits") or 0)
     lines = ["DRAFT for Robyn to check before sending."]
-    if code == "FECC":
-        names = {"COMPSTUD": "an approved complementary studies course"}
-        miss = [m for m in (basis.get("cmissing") or []) if not m.startswith(("ECnum", "ECcred"))]
-        miss_txt = [names.get(m, None) for m in miss]
-        codes = [_next_year_code(m, prog) for m in miss if m not in names]
-        parts = []
-        if codes:
-            parts.append(_course_list(codes))
-        parts += [t for t in miss_txt if t]
-        if any(m.startswith(("ECnum", "ECcred")) for m in (basis.get("cmissing") or [])):
-            parts.append("the elective credits you still need")
-        what = ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else (parts[0] if parts else f"the {need:.0f} credits you still need")
-        lines.append(f"The FEC has granted you a concession (FECC) to complete your degree {when}.")
-        one = len(parts) == 1 and not what.startswith("the ")
-        lines.append(f"You must register for and pass {what} {when}.")
-        lines.append("This is the last requirement for your degree." if one else "These are the last requirements for your degree.")
-        lines.append(f"If you do not pass {'it' if one else 'them'}, you will be excluded (RENN) and will need to apply for readmission.")
-        return " ".join(lines)
     if code == "LECR":
         lines.append(f"When you return from leave, you may continue on conditions set by the FEC ({code}).")
+    elif code == "FECC":
+        lines.append(f"The FEC has granted you a concession (FECC) to complete your degree {when}.")
     else:
-        lines.append(f"You may continue in {nyear}, but on conditions set by the FEC ({code}).")
-    if repeats:
-        lines.append(f"You must register for and pass {_course_list(repeats)}.")
-    lines.append(f"You must pass at least {thr} credits {when}.")
-    lines.append("Plan your registration with me before you register, so that the load is realistic.")
-    lines.append(f"If you pass fewer than {thr} credits, you will be excluded (RENN) and will need to apply for readmission.")
-    return " ".join(lines)
+        lines.append(f"You may continue in {nyear} on conditions set by the FEC ({code}).")
+
+    if not (s1 or s2):
+        lines.append(f"You still need {need:.0f} credits for your degree. Please see me before you register so that we can agree your courses.")
+        lines.append(f"If you do not meet the conditions {when}, you will be excluded (RENN) and will need to apply for readmission.")
+        return " ".join(lines)
+
+    finishing = code == "FECC" or (planned >= need - 0.5 and not plan.get("deferred") and not plan.get("electives_still_needed"))
+    if finishing:
+        target = planned
+        lines.append(f"{when.capitalize()} you must pass all of the following, which are the last courses you need for your degree.")
+    else:
+        target = min(float(thr), planned)
+        lines.append(f"{when.capitalize()} you must pass at least {target:.0f} credits from courses that count towards your degree.")
+        lines.append(f"Register for no more than {plan.get('max_year', GUIDE_MAX_YEAR_CREDITS)} credits for the year "
+                     f"and no more than {plan.get('max_sem', GUIDE_MAX_SEM_CREDITS)} credits in either semester.")
+        lines.append("Register for your outstanding courses from the lowest curriculum year first.")
+        lines.append("Register for these courses:" if planned <= target + 0.5 else "We suggest these courses:")
+    if s1:
+        lines.append(_sem_sentence("Semester 1", s1, float(plan.get("s1_credits") or 0)))
+    if s2:
+        lines.append(_sem_sentence("Semester 2", s2, float(plan.get("s2_credits") or 0)))
+    if not finishing:
+        if planned <= target + 0.5:
+            lines.append(f"That is {planned:.0f} credits, so you need to pass all of them.")
+        else:
+            lines.append(f"That is {planned:.0f} credits, so you can fail at most {planned - target:.0f} credits and still meet the condition.")
+    for r in plan.get("repeat_courses_used") or []:
+        lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the 2027 timetable is final.")
+    if code == "FECC" or finishing:
+        lines.append(f"If you do not pass {'it' if len(s1 + s2) == 1 else 'them'}, you will be excluded (RENN) and will need to apply for readmission.")
+    else:
+        lines.append(f"If you pass fewer than {target:.0f} credits {when}, you will be excluded (RENN) and will need to apply for readmission.")
+    lines.append("Please confirm your registration with me before you register.")
+    return " ".join(l for l in lines if l)
 
 
 def progression_form_fields(basis: Dict[str, Any], code: str) -> Dict[str, str]:
