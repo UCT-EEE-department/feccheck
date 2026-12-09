@@ -18,3 +18,9 @@ import openpyxl
 wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
 assert wb.sheetnames == ["Progression_Form", "Notes"] and wb["Progression_Form"].max_row == 3
 print("OK")
+c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
+assert "EEE2044S (16 credits)" in c and "at least 112 credits in 2027" in c and "excluded (RENN)" in c and "—" not in c
+fin = dict(tri["ABCDEF001"]["form_basis"], cmissing=["EEE4022F"], ccyfailed=["EEE4022F"])
+c2 = a.concession_instruction(fin, "FECC")
+assert "EEE4022S" in c2 and "EEE4022F" not in c2 and "If you do not pass it" in c2
+print("OK concession")

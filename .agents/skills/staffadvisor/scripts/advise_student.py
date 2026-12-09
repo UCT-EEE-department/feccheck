@@ -2260,6 +2260,7 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
     sinfo = list(strec.get("sinfo", []))
     crs_finalist = len(sinfo) > 9 and str(sinfo[9]).strip().lower() == "finalist"
     return {
+        "program": str(sinfo[3]).strip().upper() if len(sinfo) > 3 else "",
         "cyear": cyear,
         "N": 5 if aspect else 4,
         "aspect": aspect,
@@ -2305,6 +2306,75 @@ def _limit_text(basis: Dict[str, Any], which: int) -> str:
     return f"{head} Past {tag} (it ended in {cyear + rem}) with {need:.0f} cr outstanding."
 
 
+# Courses replaced by a newer code for registration (from the curriculum equivalences;
+# EEE4022F is never planned: first-semester project only by special permission, Robyn 9 Dec 2026).
+_REG_CODE_NEXT_YEAR = {"EEE4022F": "EEE4022S", "EEE2048F": "EEE2048S", "EEE1006F": "EEE1008F", "EEE1007S": "EEE1009S"}
+
+
+def _next_year_code(code: str, program: str) -> str:
+    code = _REG_CODE_NEXT_YEAR.get(code, code)
+    return _active_2027_registration_code(code, program)[0]
+
+
+def _course_list(codes: List[str]) -> str:
+    items = [f"{c} ({COURSE_CREDITS.get(c, COURSE_CREDITS.get(c[:7], 16)):.0f} credits)" for c in codes]
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def concession_instruction(basis: Dict[str, Any], code: str) -> str:
+    """Draft instruction to the student for an FECR, LECR, DJCR or FECC decision.
+    Plain sentences: what to register for, what to pass, and what happens if they do not."""
+    if code not in ("FECR", "LECR", "DJCR", "FECC"):
+        return ""
+    cyear = basis["cyear"]
+    nyear = cyear + 1
+    prog = basis.get("program", "")
+    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
+    # Threshold for a returning student (FECCheck limits, 2026 Handbook FB8 thresholds)
+    if basis.get("aspect"):
+        thr = 96 if basis["rcurcr"] >= 576 else 92
+    else:
+        thr = 116 if basis["rcurcr"] >= 576 else 112
+    thr = int(min(thr, need)) if need > 0 else thr
+    repeats: List[str] = []
+    for c in basis.get("ccyfailed") or []:
+        nc = _next_year_code(str(c).strip().upper(), prog)
+        if nc not in repeats:
+            repeats.append(nc)
+    when = f"in {nyear}" if code != "LECR" else "in the year you return"
+    lines = ["DRAFT for Robyn to check before sending."]
+    if code == "FECC":
+        names = {"COMPSTUD": "an approved complementary studies course"}
+        miss = [m for m in (basis.get("cmissing") or []) if not m.startswith(("ECnum", "ECcred"))]
+        miss_txt = [names.get(m, None) for m in miss]
+        codes = [_next_year_code(m, prog) for m in miss if m not in names]
+        parts = []
+        if codes:
+            parts.append(_course_list(codes))
+        parts += [t for t in miss_txt if t]
+        if any(m.startswith(("ECnum", "ECcred")) for m in (basis.get("cmissing") or [])):
+            parts.append("the elective credits you still need")
+        what = ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else (parts[0] if parts else f"the {need:.0f} credits you still need")
+        lines.append(f"The FEC has granted you a concession (FECC) to complete your degree {when}.")
+        one = len(parts) == 1 and not what.startswith("the ")
+        lines.append(f"You must register for and pass {what} {when}.")
+        lines.append("This is the last requirement for your degree." if one else "These are the last requirements for your degree.")
+        lines.append(f"If you do not pass {'it' if one else 'them'}, you will be excluded (RENN) and will need to apply for readmission.")
+        return " ".join(lines)
+    if code == "LECR":
+        lines.append(f"When you return from leave, you may continue on conditions set by the FEC ({code}).")
+    else:
+        lines.append(f"You may continue in {nyear}, but on conditions set by the FEC ({code}).")
+    if repeats:
+        lines.append(f"You must register for and pass {_course_list(repeats)}.")
+    lines.append(f"You must pass at least {thr} credits {when}.")
+    lines.append("Plan your registration with me before you register, so that the load is realistic.")
+    lines.append(f"If you pass fewer than {thr} credits, you will be excluded (RENN) and will need to apply for readmission.")
+    return " ".join(lines)
+
+
 def progression_form_fields(basis: Dict[str, Any], code: str) -> Dict[str, str]:
     """The seven progression form fields for one student under the given code
     (the convener's decision if made, else FECCheck's). Concession text is a draft."""
@@ -2323,27 +2393,7 @@ def progression_form_fields(basis: Dict[str, Any], code: str) -> Dict[str, str]:
     out["Distinction Y/N"] = "N"
     out["Finalist Yes/No"] = "Yes" if basis.get("finalist_if_all_passed") else "No"
 
-    cyear = basis["cyear"]
-    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
-    failed = ", ".join(basis.get("ccyfailed") or []) or "none"
-    if code in ("FECR", "LECR", "DJCR"):
-        out["FECC or FECR concession text"] = (
-            f"DRAFT: {basis['ccrp']:.0f} cr passed in {cyear} (FECCheck: {basis['pmess']}). "
-            f"Failed in {cyear}: {failed}. {need:.0f} cr still needed for the degree; "
-            f"earlier defaults (strikes): {basis['nstrikes']}. "
-            f"Proposed condition for {cyear + 1}: [convener to complete]."
-        )
-    elif code == "FECC":
-        names = {"COMPSTUD": "complementary studies"}
-        miss = [names.get(m, "elective requirement" if m.startswith(("ECnum", "ECcred")) else m)
-                for m in (basis.get("cmissing") or [])]
-        left = ", ".join(miss) if miss else f"{need:.0f} cr"
-        who = "Finalist" if basis.get("finalist_if_all_passed") or len(miss) <= 2 else "Student"
-        out["FECC or FECR concession text"] = (
-            f"DRAFT: {who} with {left} outstanding after {cyear} "
-            f"({basis['totalcr']:.0f} of {basis['rcurcr']} cr). FECCheck gives {basis['engine_pc']} ({basis['pmess']}). "
-            f"Proposed: continue on an FEC concession to complete {left} in {cyear + 1}. [convener to confirm]"
-        )
+    out["FECC or FECR concession text"] = concession_instruction(basis, code)
 
     if code in FORM_RENN_RISK_CODES:
         prefix = "" if code == "RENN" else f"If RENN follows ({code}): "
