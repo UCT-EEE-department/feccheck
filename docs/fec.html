@@ -277,12 +277,14 @@
           <label style="font-size:0.82rem; font-weight:600;">Sort:
             <select id="sortOrder" onchange="applyFilters(false)" disabled>
               <option value="ALPHA">Surname (A–Z)</option>
+              <option value="CRS_SEQ">CRS Sequence # (1 → N)</option>
               <option value="REVIEW_FIRST">Needs Convenor Review First (RENN/FECR → CONT)</option>
               <option value="CLEAR_FIRST">Easy / Clear First (CONT/QUAL → RENN)</option>
               <option value="AYOS">Year of Study (4 → 1)</option>
               <option value="GPA_ASC">Lowest GPA First</option>
             </select>
           </label>
+          <button id="crsSeqBtn" class="secondary small" onclick="toggleCrsSeqSort()" disabled title="Toggle between CRS Sequence Number order and Surname/Review order">🔢 CRS Order</button>
         </div>
       </div>
 
@@ -375,6 +377,6 @@
     </div>
   </main>
 
-  <script src="./fec.js?v=20261209b"></script>
+  <script src="./fec.js?v=20261209c"></script>
 </body>
 </html>

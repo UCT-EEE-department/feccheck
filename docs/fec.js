@@ -911,11 +911,14 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
         allStudents.push(current);
       }
       lastFinalized = null;
+      const rawSeq = parseInt((row[cidIdx + 9] || "").trim(), 10);
       current = {
         name: cidIdx === 1 ? (row[0] || "").trim() : `${(row[0] || "").trim()}, ${(row[1] || "").trim()}`,
         campusId: (row[cidIdx] || "").trim().toUpperCase(),
         program: (row[cidIdx + 2] || "").trim().toUpperCase(),
         statusTag: (row[cidIdx + 8] || "").trim(),
+        crsSeq: Number.isFinite(rawSeq) ? rawSeq : null,
+        crsOrder: allStudents.length + 1,
         lastPcode: "",
         curYr: 0,
         latestYr: 0,
@@ -986,6 +989,8 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
       name: s.name,
       campusId: s.campusId,
       program: s.program,
+      crsSeq: s.crsSeq ?? s.crsOrder,
+      crsOrder: s.crsOrder,
       rawBlock: s.lines.join("\n")
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -1040,6 +1045,8 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
   document.getElementById("studentSelect").disabled = false;
   document.getElementById("streamFilter").disabled = false;
   document.getElementById("sortOrder").disabled = false;
+  const crsSeqBtn = document.getElementById("crsSeqBtn");
+  if (crsSeqBtn) crsSeqBtn.disabled = false;
   updateExportBtnLabel();
 
   baseCrsCacheKey = `${fileName}_${lastModifiedMs || 0}_${parsedStudents.length}`;
@@ -1557,6 +1564,22 @@ function renderTriageChips(streamMatches) {
   ).join("");
 }
 
+function toggleCrsSeqSort() {
+  const sel = document.getElementById("sortOrder");
+  if (!sel) return;
+  sel.value = sel.value === "CRS_SEQ" ? "REVIEW_FIRST" : "CRS_SEQ";
+  applyFilters(false);
+}
+
+function updateCrsSeqBtn() {
+  const sel = document.getElementById("sortOrder");
+  const btn = document.getElementById("crsSeqBtn");
+  if (!sel || !btn) return;
+  const isSeq = sel.value === "CRS_SEQ";
+  btn.textContent = isSeq ? "✓ CRS Order (1→N)" : "🔢 CRS Order";
+  btn.className = isSeq ? "primary small" : "secondary small";
+}
+
 function setCodeFilter(key) {
   activeCodeFilter = key;
   applyFilters(false);
@@ -1565,6 +1588,7 @@ function setCodeFilter(key) {
 function applyFilters(preserveCurrentIfPossible, targetCampusId = null) {
   const prevStudentIdx = (currentPos >= 0 && currentPos < filteredIndices.length) ? filteredIndices[currentPos] : null;
   const sortVal = document.getElementById("sortOrder").value;
+  updateCrsSeqBtn();
   const streamMatches = getCurrentStreamMatches();
 
   renderTriageChips(streamMatches);
@@ -1580,7 +1604,12 @@ function applyFilters(preserveCurrentIfPossible, targetCampusId = null) {
     const ta = triageById[a.campusId];
     const tb = triageById[b.campusId];
 
-    if (sortVal === "REVIEW_FIRST" && ca && cb) {
+    if (sortVal === "CRS_SEQ") {
+      const sa = a.crsSeq ?? a.crsOrder ?? 999999;
+      const sb = b.crsSeq ?? b.crsOrder ?? 999999;
+      if (sa !== sb) return sa - sb;
+      return (a.crsOrder ?? 0) - (b.crsOrder ?? 0);
+    } else if (sortVal === "REVIEW_FIRST" && ca && cb) {
       const ra = REVIEW_PRIORITY[ca] ?? 50;
       const rb = REVIEW_PRIORITY[cb] ?? 50;
       if (ra !== rb) return ra - rb;
@@ -1619,6 +1648,7 @@ function applyFilters(preserveCurrentIfPossible, targetCampusId = null) {
 
 function populateDropdownOnly() {
   const sel = document.getElementById("studentSelect");
+  const sortVal = document.getElementById("sortOrder")?.value || "";
   sel.innerHTML = "";
   filteredIndices.forEach((sIdx, pos) => {
     const s = parsedStudents[sIdx];
@@ -1630,9 +1660,10 @@ function populateDropdownOnly() {
     const decTag = dec.decision
       ? (dec.decision === "AGREE" ? " ✅" : ` ✅→${dec.decision}`)
       : (dec.note ? " 📝" : "");
+    const seqPrefix = sortVal === "CRS_SEQ" && s.crsSeq ? `#${s.crsSeq} ` : "";
     const opt = document.createElement("option");
     opt.value = String(pos);
-    opt.textContent = `${s.campusId} — ${s.name} (${s.program})${pcTag}${hasDelta}${decTag}`;
+    opt.textContent = `${seqPrefix}${s.campusId} — ${s.name} (${s.program})${pcTag}${hasDelta}${decTag}`;
     sel.appendChild(opt);
   });
   if (currentPos >= 0 && currentPos < filteredIndices.length) {
