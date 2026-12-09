@@ -110,6 +110,7 @@ let currentPos = -1;
 let lastRenderedAudit = null;
 
 let passOverrides = new Set();
+let loaOverrides = new Set();   // what-if: courses cancelled under a leave of absence (CRS mark LOA)
 let failOverrides = new Set();
 let convenorDecisions = {};
 let pendingRestoredSession = null;
@@ -378,6 +379,7 @@ function saveConvenorDecision() {
   }
   persistSessionState();
   updateExportBtnLabel();
+  renderProgressionFormBox();
   const streamMatches = getCurrentStreamMatches();
   renderTriageChips(streamMatches);
   renderProgressDashboard();
@@ -499,6 +501,8 @@ function updateExportBtnLabel() {
   const btn = document.getElementById("exportExcelBtn");
   if (!btn) return;
   btn.disabled = parsedStudents.length === 0 || !pyodideReady;
+  const pf = document.getElementById("progFormBtn");
+  if (pf) pf.disabled = btn.disabled;
 }
 
 // ---------------------------------------------------------------------------
@@ -720,6 +724,97 @@ async function downloadDeltaTemplate() {
 // ---------------------------------------------------------------------------
 // Formatted Multi-Sheet .xlsx Excel Export
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Progression form fields (HONS, FCH, Distinction, concession text, Finalist, N+1, N+2)
+// Local addition, 9 Dec 2026. Code used = convenor decision if made, else engine code.
+// ---------------------------------------------------------------------------
+const FORM_HEADERS = [
+  "HONS Y/N", "FCH Y/N", "Distinction Y/N", "FECC or FECR concession text",
+  "Finalist Yes/No", "N+1 information when the RENN decision is made", "N+2 information when the RENN decision is made"
+];
+
+function formCodeFor(cid, engineCode) {
+  const d = (getStudentConvenorEntry(cid).decision || "").toUpperCase();
+  if (d && d !== "AGREE") return { code: d, source: "your decision" };
+  return { code: engineCode || "", source: d === "AGREE" ? "FECCheck, confirmed by you" : "FECCheck" };
+}
+
+function renderLoaBanner(audit) {
+  const loa = audit.loa_whatif;
+  if (!loa) return "";
+  const alt = loa.alternative || {};
+  const sem = (loa.semesters_on_leave || []).map((x) => (x === "S1" ? "Semester 1" : "Semester 2")).join(" and ");
+  const rule = loa.leave_rule_applied
+    ? `Half-year leave rule applied (${escapeHtml(sem)} on leave): half the annual credit threshold, with an L code (convener ruling, 9 Dec 2026; matches FECCheck's leave rule).`
+    : "Not a whole semester on leave, so the full annual threshold applies. The cancelled courses count as neither passed nor failed.";
+  const altTxt = alt.fec_decision_pc ? ` Without the half-year rule: <strong>${escapeHtml(alt.fec_decision_pc)}</strong> (${escapeHtml(alt.fec_decision_pmess || "")}).` : "";
+  return `<div class="banner warn" style="margin-top:0.4rem;"><strong>Leave of absence what-if:</strong> ${loa.courses.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")} cancelled (${loa.credits_cancelled} cr). ${rule}${altTxt}</div>`;
+}
+
+async function renderProgressionFormBox() {
+  const box = document.getElementById("progFormBox");
+  if (!box || !lastRenderedAudit || !pyodideReady) return;
+  if (currentPos < 0 || currentPos >= filteredIndices.length) return;
+  const st = parsedStudents[filteredIndices[currentPos]];
+  const basis = lastRenderedAudit.form_basis;
+  if (!basis) { box.innerHTML = "<em>No form data for this student.</em>"; return; }
+  const engineCode = lastRenderedAudit.lenses?.[activeLens]?.pc || lastRenderedAudit.standing.fec_decision_pc;
+  const { code, source } = formCodeFor(st.campusId, engineCode);
+  pyodide.globals.set("_js_form_basis", JSON.stringify(basis));
+  pyodide.globals.set("_js_form_code", code);
+  const f = JSON.parse(await pyodide.runPythonAsync(`advise_student.progression_form_fields_json(_js_form_basis, _js_form_code)`));
+  const sim = (passOverrides.size || failOverrides.size || loaOverrides.size) ? " <span class=\"badge amber\">what-if active</span>" : "";
+  box.innerHTML = `
+    <div style="font-size:0.8rem; color:#475569; margin-bottom:0.35rem;">Using <strong>${escapeHtml(code)}</strong> (${escapeHtml(source)})${sim}. Concession text is a draft for you to edit. CRS Finalist flag: ${basis.crs_finalist ? "Yes" : "No"}.</div>
+    <table><tbody>${FORM_HEADERS.map((h) => `<tr><th style="width:15rem; text-align:left; vertical-align:top;">${escapeHtml(h)}</th><td>${escapeHtml(f[h] || "")}</td></tr>`).join("")}</tbody></table>`;
+}
+
+async function exportProgressionForm() {
+  if (!pyodideReady || !parsedStudents.length) return;
+  const btn = document.getElementById("progFormBtn");
+  const origLabel = btn.textContent;
+  try {
+    const indicesToExport = filteredIndices.length > 0 ? filteredIndices.slice() : parsedStudents.map((_, idx) => idx);
+    const missing = indicesToExport.map((i) => parsedStudents[i])
+      .filter((s) => !triageById[s.campusId] || !triageById[s.campusId].lenses || !triageById[s.campusId].form_basis);
+    const CHUNK = 25;
+    for (let start = 0; start < missing.length; start += CHUNK) {
+      btn.textContent = `⏳ Working out form fields (${Math.min(start + CHUNK, missing.length)}/${missing.length})…`;
+      await new Promise((r) => setTimeout(r, 15));
+      const slice = missing.slice(start, start + CHUNK);
+      pyodide.globals.set("_js_pf_crs", slice.map((s) => s.rawBlock).join("\n"));
+      pyodide.globals.set("_js_pf_deltas", JSON.stringify(activeDeltaState.entries || []));
+      const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_pf_crs, "eoy-exam", _js_pf_deltas)`));
+      triageById = { ...triageById, ...(res.by_id || {}) };
+    }
+    if (missing.length) await saveTriageToIdb(currentCrsCacheKey, triageById);
+    if (!openpyxlLoaded) { btn.textContent = "⏳ Loading Excel writer…"; await ensureOpenpyxl(); }
+    btn.textContent = "⏳ Building .xlsx…";
+    const rows = indicesToExport.map((idx) => {
+      const s = parsedStudents[idx];
+      const conv = getStudentConvenorEntry(s.campusId);
+      const d = (conv.decision || "").toUpperCase();
+      return { campusId: s.campusId, name: s.name, program: s.program, decision: d === "AGREE" ? "" : d, confirmed: d === "AGREE", triage: triageById[s.campusId] || {} };
+    });
+    pyodide.globals.set("_js_pf_payload", JSON.stringify({ lens_key: activeLens, rows }));
+    const b64 = await pyodide.runPythonAsync(`advise_student.generate_progression_form_base64(_js_pf_payload)`);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `EEE_Progression_Form_Fields_${document.getElementById("streamFilter")?.value || "ALL"}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error(err);
+    showFecError("Progression form export failed: " + err.message);
+  } finally {
+    btn.textContent = origLabel;
+  }
+}
+
 async function exportExcelWorkbook() {
   if (!pyodideReady || !parsedStudents.length) return;
   const btn = document.getElementById("exportExcelBtn");
@@ -821,7 +916,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261205a";
+    const v = "?v=20261209pf";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -1225,7 +1320,7 @@ function onLensChanged() {
       document.getElementById("convCodeSelect").value = saved.decision || "";
       document.getElementById("convNoteInput").value = saved.note || "";
     }
-    renderDashboard(lastRenderedAudit, passOverrides.size > 0 || failOverrides.size > 0);
+    renderDashboard(lastRenderedAudit, passOverrides.size > 0 || failOverrides.size > 0 || loaOverrides.size > 0);
   }
 }
 
@@ -1721,10 +1816,17 @@ async function selectFilteredPosition(pos) {
 function toggleSimCourse(code, mode) {
   if (mode === "pass") {
     failOverrides.delete(code);
+    loaOverrides.delete(code);
     if (passOverrides.has(code)) passOverrides.delete(code);
     else passOverrides.add(code);
+  } else if (mode === "loa") {
+    passOverrides.delete(code);
+    failOverrides.delete(code);
+    if (loaOverrides.has(code)) loaOverrides.delete(code);
+    else loaOverrides.add(code);
   } else {
     passOverrides.delete(code);
+    loaOverrides.delete(code);
     if (failOverrides.has(code)) failOverrides.delete(code);
     else failOverrides.add(code);
   }
@@ -1734,6 +1836,7 @@ function toggleSimCourse(code, mode) {
 function resetWhatIf() {
   passOverrides.clear();
   failOverrides.clear();
+  loaOverrides.clear();
   runCurrentStudentAudit();
 }
 
@@ -1742,13 +1845,14 @@ async function runCurrentStudentAudit() {
   showFecError("");
   const st = parsedStudents[filteredIndices[currentPos]];
 
-  const hasSim = passOverrides.size > 0 || failOverrides.size > 0;
+  const hasSim = passOverrides.size > 0 || failOverrides.size > 0 || loaOverrides.size > 0;
   document.getElementById("resetSimBtn").style.display = hasSim ? "inline-flex" : "none";
 
   pyodide.globals.set("_js_fec_req", JSON.stringify({
     excerpt: st.rawBlock,
     pass_courses: Array.from(passOverrides),
     fail_courses: Array.from(failOverrides),
+    loa_courses: Array.from(loaOverrides),
     course_titles: courseTitlesMap,
     delta_entries: activeDeltaState.byId?.[st.campusId] || []
   }));
@@ -1764,6 +1868,8 @@ advise_student.run_browser_audit(
     phase="eoy-exam",
     course_titles=_r["course_titles"],
     delta_entries=_r["delta_entries"],
+    loa_courses=_r["loa_courses"],
+    apply_leave_rule=True,
 )
 `);
   const parsed = JSON.parse(resJson);
@@ -1804,7 +1910,8 @@ advise_student.run_browser_audit(
       hons: "",
       comments: p.comments || "",
       lenses: parsed.audit.lenses,
-      applied_deltas: parsed.audit.applied_deltas || []
+      applied_deltas: parsed.audit.applied_deltas || [],
+      form_basis: parsed.audit.form_basis || null
     };
     populateDropdownOnly();
     renderProgressDashboard();
@@ -1947,7 +2054,8 @@ function renderDashboard(audit, hasSim) {
       <strong>Graduation &amp; Honours Check:</strong> ${escapeHtml(s.honours_eligibility)} • <code>EEE4022</code> mark: <strong>${s.res4022 >= 0 ? s.res4022 + "%" : "N/A"}</strong>
     </div>`;
   }
-  document.getElementById("heroAlerts").innerHTML = alerts;
+  document.getElementById("heroAlerts").innerHTML = alerts + renderLoaBanner(audit);
+  renderProgressionFormBox();
 
   // 6-Metric Strip
   document.getElementById("metricsStrip").innerHTML = `
@@ -2004,6 +2112,7 @@ function renderDashboard(audit, hasSim) {
       <td style="white-space:nowrap;">
         <button class="secondary small ${isP ? "active-ovr" : ""}" onclick="toggleSimCourse('${r.course}','pass')">Pass</button>
         <button class="secondary small ${isF ? "active-ovr" : ""}" onclick="toggleSimCourse('${r.course}','fail')">Fail</button>
+        <button class="secondary small ${loaOverrides.has(r.course) ? "active-ovr" : ""}" title="Cancel under a leave of absence (CRS mark LOA). A whole semester on leave halves the year's threshold (convener ruling)." onclick="toggleSimCourse('${r.course}','loa')">LOA</button>
       </td>
     </tr>`;
   }).join("");

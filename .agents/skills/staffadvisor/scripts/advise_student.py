@@ -1141,6 +1141,7 @@ def build_audit_dict(
         "scenarios": scenarios,
         "lenses": _assemble_lenses(strec, cpcs, pcres),
         "applied_deltas": applied_deltas_list,
+        "form_basis": _form_basis(feco, strec, cpcs, pcres),
     }
 
     if include_full_history:
@@ -2228,6 +2229,205 @@ def run_student_planner_audit(req_json: str) -> str:
     }))
 
 
+
+# ---------------------------------------------------------------------------
+# Progression form fields (HONS, FCH, Distinction, concession text, Finalist,
+# N+1 and N+2 information). Added for Robyn's local copy, 9 Dec 2026.
+# ---------------------------------------------------------------------------
+PROGRESSION_FORM_HEADERS = [
+    "HONS Y/N",
+    "FCH Y/N",
+    "Distinction Y/N",
+    "FECC or FECR concession text",
+    "Finalist Yes/No",
+    "N+1 information when the RENN decision is made",
+    "N+2 information when the RENN decision is made",
+]
+
+# Codes whose outcome is, or could still become, RENN: the N+1/N+2 text is filled for these.
+FORM_RENN_RISK_CODES = {"RENN", "SUPP", "FECP", "LECR", "LRCC", "LRNN", "LSUP", "LECP", "DJPR", "DJCR"}
+FORM_QUAL_CODES = {"QUAL", "QUAS", "LQUA", "DJPQ", "DJQS", "POTA", "POTS"}
+
+
+def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcres: Dict[str, Any]) -> Dict[str, Any]:
+    """Compact facts from FECCheck that the progression form fields are built from."""
+    pcs = cpcs["pcs_curr"]
+    pcsp = pcres["pcsp"]
+    pcs_py = cpcs["pcs_pY"]
+    ystats_df = strec["ystats"]
+    cyear = int(ystats_df["yr"].max()) if not ystats_df.empty else 2026
+    aspect = bool(pcs["aspect"])
+    sinfo = list(strec.get("sinfo", []))
+    crs_finalist = len(sinfo) > 9 and str(sinfo[9]).strip().lower() == "finalist"
+    return {
+        "cyear": cyear,
+        "N": 5 if aspect else 4,
+        "aspect": aspect,
+        "eedur": int(pcs["eedur"]),
+        "totalcr": float(pcs["totalcr"]),
+        "rcurcr": int(pcs["rcurcr"]),
+        "ccrp": float(pcs["ccrp"]),
+        "np1crpy": float(pcs["np1crpy"]),
+        "np2crpy": float(pcs["np2crpy"]),
+        "nstrikes": int(pcs["nstrikes"]),
+        "engine_pc": str(pcres["pc"]),
+        "pmess": str(pcres["pmess"]),
+        "hons_now": str(pcs.get("hons") or "") if pcs["pc"] == "QUAL" else "",
+        "hons_after_supps": str(pcsp.get("hons") or "") if pcsp["pc"] == "QUAL" else "",
+        "hons_if_all_passed": str(pcs_py.get("hons") or "") if pcs_py["pc"] == "QUAL" else "",
+        "finalist_if_all_passed": pcs_py["pc"] in ("QUAL", "QUAS"),
+        "crs_finalist": bool(crs_finalist),
+        "ccyfailed": list(pcs["ccyfailed"]),
+        "cmissing": list(pcs["cmissing"]),
+        "suppdes": list(pcres["suppdes"]),
+        "aa_course": str(pcres["aa_course"] or ""),
+    }
+
+
+def _limit_text(basis: Dict[str, Any], which: int) -> str:
+    """Text for N+1 (which=1) or N+2 (which=2)."""
+    N, eedur, cyear = basis["N"], basis["eedur"], basis["cyear"]
+    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
+    lim = N + which
+    rem = lim - eedur
+    tag = f"N+{which}"
+    head = f"Year {eedur} in EEE (N={N}, {'ASPECT' if basis['aspect'] else 'four-year'}; FECCheck year count)."
+    if need <= 0:
+        return f"{head} No credits outstanding."
+    if rem > 0:
+        pace = basis["np1crpy"] if which == 1 else basis["np2crpy"]
+        normal = basis["rcurcr"] / N
+        verdict = "within a normal year's load" if pace <= normal + 0.5 else "more than a normal year's load"
+        return (f"{head} {tag} ends {cyear + rem}: {need:.0f} cr outstanding over {rem} more year(s), "
+                f"{pace:.0f} cr a year ({verdict} of about {normal:.0f} cr).")
+    if rem == 0:
+        return f"{head} {tag} is reached in {cyear} with {need:.0f} cr outstanding, so the {tag} limit is not met."
+    return f"{head} Past {tag} (it ended in {cyear + rem}) with {need:.0f} cr outstanding."
+
+
+def progression_form_fields(basis: Dict[str, Any], code: str) -> Dict[str, str]:
+    """The seven progression form fields for one student under the given code
+    (the convener's decision if made, else FECCheck's). Concession text is a draft."""
+    code = (code or basis.get("engine_pc") or "").strip().upper()
+    out = {h: "" for h in PROGRESSION_FORM_HEADERS}
+    if not basis:
+        return out
+    if code in FORM_QUAL_CODES:
+        hons = basis.get("hons_now") or basis.get("hons_after_supps") or basis.get("hons_if_all_passed") or ""
+    else:
+        hons = ""
+    out["HONS Y/N"] = "Y" if hons == "HONS" else "N"
+    out["FCH Y/N"] = "Y" if hons == "FCH" else "N"
+    # FB9 (2026 EBE Handbook): BSc(Eng) is awarded with honours or first class honours (FB9.2).
+    # Distinction is a rule only for BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3).
+    out["Distinction Y/N"] = "N"
+    out["Finalist Yes/No"] = "Yes" if basis.get("finalist_if_all_passed") else "No"
+
+    cyear = basis["cyear"]
+    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
+    failed = ", ".join(basis.get("ccyfailed") or []) or "none"
+    if code in ("FECR", "LECR", "DJCR"):
+        out["FECC or FECR concession text"] = (
+            f"DRAFT: {basis['ccrp']:.0f} cr passed in {cyear} (FECCheck: {basis['pmess']}). "
+            f"Failed in {cyear}: {failed}. {need:.0f} cr still needed for the degree; "
+            f"earlier defaults (strikes): {basis['nstrikes']}. "
+            f"Proposed condition for {cyear + 1}: [convener to complete]."
+        )
+    elif code == "FECC":
+        names = {"COMPSTUD": "complementary studies"}
+        miss = [names.get(m, "elective requirement" if m.startswith(("ECnum", "ECcred")) else m)
+                for m in (basis.get("cmissing") or [])]
+        left = ", ".join(miss) if miss else f"{need:.0f} cr"
+        who = "Finalist" if basis.get("finalist_if_all_passed") or len(miss) <= 2 else "Student"
+        out["FECC or FECR concession text"] = (
+            f"DRAFT: {who} with {left} outstanding after {cyear} "
+            f"({basis['totalcr']:.0f} of {basis['rcurcr']} cr). FECCheck gives {basis['engine_pc']} ({basis['pmess']}). "
+            f"Proposed: continue on an FEC concession to complete {left} in {cyear + 1}. [convener to confirm]"
+        )
+
+    if code in FORM_RENN_RISK_CODES:
+        prefix = "" if code == "RENN" else f"If RENN follows ({code}): "
+        out["N+1 information when the RENN decision is made"] = prefix + _limit_text(basis, 1)
+        out["N+2 information when the RENN decision is made"] = prefix + _limit_text(basis, 2)
+    return out
+
+
+def progression_form_fields_json(basis_json: str, code: str) -> str:
+    """Browser entry point: form fields for one student as JSON."""
+    try:
+        basis = json.loads(basis_json) if basis_json else {}
+    except Exception:
+        basis = {}
+    return json.dumps(progression_form_fields(basis, code))
+
+
+def generate_progression_form_base64(payload_json: str) -> str:
+    """One row per student with the seven progression form fields, as .xlsx (base64).
+    payload: {"lens_key": ..., "rows": [{campusId, name, program, decision, triage}]}"""
+    import base64
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter as ox_col_letter
+
+    payload = json.loads(payload_json)
+    lens_key = payload.get("lens_key", "eoy_exam")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Progression_Form"
+    lead = ["Campus ID", "Name", "Programme", "Code used", "Code source", "FECCheck code"]
+    headers = lead + PROGRESSION_FORM_HEADERS + ["CRS Finalist flag"]
+    ws.append(headers)
+    fill = PatternFill("solid", fgColor="003B5C")
+    for i, _ in enumerate(headers, start=1):
+        c = ws.cell(row=1, column=i)
+        c.font = Font(bold=True, color="FFFFFF", name="Montserrat", size=10)
+        c.fill = fill
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+    n = 0
+    for r in payload.get("rows", []):
+        tri = r.get("triage") or {}
+        basis = tri.get("form_basis") or {}
+        lens_pc = ((tri.get("lenses") or {}).get(lens_key) or {}).get("pc") or tri.get("pc") or ""
+        decision = (r.get("decision") or "").strip().upper()
+        code = decision or lens_pc
+        fields = progression_form_fields(basis, code) if basis else {h: "" for h in PROGRESSION_FORM_HEADERS}
+        ws.append([
+            r.get("campusId", ""), r.get("name", ""), r.get("program", ""), code,
+            "Convener decision" if decision else (("FECCheck, confirmed by convener" if r.get("confirmed") else "FECCheck") if basis else "Not processed"),
+            lens_pc,
+        ] + [fields[h] for h in PROGRESSION_FORM_HEADERS] + ["Yes" if basis.get("crs_finalist") else ("No" if basis else "")])
+        n += 1
+    widths = [12, 26, 9, 9, 16, 10, 8, 8, 10, 60, 9, 60, 60, 9]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[ox_col_letter(i)].width = w
+    for row in ws.iter_rows(min_row=2):
+        for c in row:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            c.font = Font(name="Montserrat", size=10)
+    ws.freeze_panes = "D2"
+    ws.auto_filter.ref = ws.dimensions
+
+    notes = wb.create_sheet("Notes")
+    for line in [
+        "Progression form fields, worked out from FECCheck in your browser. Check every row before it goes on the form.",
+        "Code used: your decision on the FEC page if you made one, otherwise FECCheck's code for the active FEC stage.",
+        "HONS and FCH: from FECCheck's honours test (FB9.2: minimum time; credit-weighted average 65 and EEE4022 60 or more for HONS, 75 and 75 for FCH). Filled only for qualifying codes (QUAL, QUAS, LQUA, POTA, POTS).",
+        "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction is a rule only for BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3), so this is N for every EEE student.",
+        "Concession text: a DRAFT for FECR, LECR, DJCR and FECC rows only, with the condition left for you to complete. It is not a decision.",
+        "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
+        "N+1 and N+2: filled for RENN and for codes that could still end in RENN (SUPP, FECP, LECR, LRCC, LRNN, LSUP, LECP, DJPR, DJCR). Years in EEE are counted as FECCheck counts them, from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 and N+2 but never changes a code because of them.",
+    ]:
+        notes.append([line])
+    notes.column_dimensions["A"].width = 140
+    for row in notes.iter_rows():
+        for c in row:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            c.font = Font(name="Montserrat", size=10)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def run_browser_cohort_triage(
     raw_crs_concat: str,
     phase: str = "eoy-exam",
@@ -2310,6 +2510,7 @@ def run_browser_cohort_triage(
             "comments": str(pcs.get("comments", "")),
             "lenses": lenses,
             "applied_deltas": list(s.get("applied_deltas", [])),
+            "form_basis": _form_basis(feco, s, cpcs, pcres),
         }
 
     return json.dumps(_clean_for_json({

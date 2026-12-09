@@ -196,6 +196,7 @@
           <button class="secondary small" id="downloadDeltaTplBtn" onclick="downloadDeltaTemplate()" title="Download a blank pre-formatted CURRENT_FEC_DELTAS.xlsx template for post-CRS ACA52 mark changes">📥 Delta Template</button>
           <button class="primary small" id="processAllBtn" style="background:#0f766e;" onclick="triggerProcessAll(true)" disabled>⚡ Process All Students</button>
           <button class="primary small" id="exportExcelBtn" style="background:#1d4ed8;" onclick="exportExcelWorkbook()" disabled>📊 Export Excel (.xlsx)</button>
+          <button class="primary small" id="progFormBtn" style="background:#0f4c81;" onclick="exportProgressionForm()" disabled title="One row per student (current filter) with HONS, FCH, Distinction, FECC/FECR concession text (draft), Finalist, N+1 and N+2 information">📝 Export Progression Form Fields (.xlsx)</button>
           <button class="secondary small" onclick="document.getElementById('sessionRecoverInput').click()" title="Recover or merge decisions from an exported .xlsx Excel file or .json session backup">📂 Recover / Merge (.xlsx / .json)</button>
           <button class="secondary small" id="backupJsonBtn" onclick="downloadSessionBackupJson()" title="Download an instant lightweight .json snapshot of all saved decisions and your current position">💾 Backup (.json)</button>
         </div>
@@ -313,6 +314,7 @@
             <option value="AGREE">✓ Reviewed &amp; Confirmed</option>
             <option value="CONT">Override → CONT (Continue)</option>
             <option value="FECR">Override → FECR (FEC Concession)</option>
+            <option value="FECC">Override → FECC (FEC Concession, finalist)</option>
             <option value="SUPP">Override → SUPP (Pending Supp)</option>
             <option value="FECP">Override → FECP (FEC Pending)</option>
             <option value="RENN">Override → RENN (Exclude)</option>
@@ -320,11 +322,21 @@
             <option value="QUAL">Override → QUAL (Qualify)</option>
             <option value="POTA">Override → POTA (Pot. April Grad)</option>
             <option value="POTS">Override → POTS (Pot. Sept Grad)</option>
+            <option value="LCNT">Override → LCNT (Leave, continue)</option>
+            <option value="LECR">Override → LECR (Leave, FEC review)</option>
+            <option value="LRCC">Override → LRCC (Leave, readmitted on appeal)</option>
+            <option value="LRNN">Override → LRNN (Leave, excluded)</option>
           </select>
           <input type="text" id="convNoteInput" placeholder="Convenor note (included in Excel export — auto-saved locally)…" oninput="saveConvenorDecision()" style="flex:1; min-width:230px;" />
           <button class="primary small" style="background:#15803d;" onclick="confirmAndNextUnreviewed()" title="Mark student as Reviewed &amp; Confirmed (or keep selected Override) and jump to the next unreviewed student">✓ Confirm &amp; Next Unreviewed →</button>
           <button class="secondary small" id="resetSimBtn" onclick="resetWhatIf()" style="display:none;">Reset Course Pass/Fail Test</button>
         </div>
+      </section>
+
+      <!-- 1b. Progression form fields (local addition) -->
+      <section class="card">
+        <h2 style="margin-top:0;">Progression Form Fields</h2>
+        <div id="progFormBox"></div>
       </section>
 
       <!-- 2. Key Metrics Strip -->
@@ -377,6 +389,6 @@
     </div>
   </main>
 
-  <script src="./fec.js?v=20261209f"></script>
+  <script src="./fec.js?v=20261209pf"></script>
 </body>
 </html>

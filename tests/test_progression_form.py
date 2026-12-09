@@ -1,0 +1,20 @@
+import json, sys, os, base64, io
+REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO); sys.path.insert(0, os.path.join(REPO, ".agents/skills/staffadvisor/scripts"))
+import advise_student as a
+here = os.path.dirname(os.path.abspath(__file__))
+crs = open(os.path.join(here, "synthetic_crs.csv")).read()   # made-up students only
+tri = json.loads(a.run_browser_cohort_triage(crs, "eoy-exam", ""))["by_id"]
+f1 = a.progression_form_fields(tri["ABCDEF001"]["form_basis"], "FECR")
+assert f1["FECC or FECR concession text"].startswith("DRAFT") and not f1["N+1 information when the RENN decision is made"]
+f2 = a.progression_form_fields(tri["ABCDEF002"]["form_basis"], "RENN")
+assert "N+1 ends 2030" in f2["N+1 information when the RENN decision is made"] and f2["Distinction Y/N"] == "N"
+b = dict(tri["ABCDEF001"]["form_basis"], hons_now="FCH")
+assert a.progression_form_fields(b, "QUAL")["FCH Y/N"] == "Y"
+assert a.progression_form_fields(dict(b, finalist_if_all_passed=True), "SUPP")["Finalist Yes/No"] == "Yes"
+x = a.generate_progression_form_base64(json.dumps({"lens_key": "eoy_exam", "rows": [
+    {"campusId": k, "name": v["name"], "program": v["program"], "decision": "", "triage": v} for k, v in tri.items()]}))
+import openpyxl
+wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
+assert wb.sheetnames == ["Progression_Form", "Notes"] and wb["Progression_Form"].max_row == 3
+print("OK")
