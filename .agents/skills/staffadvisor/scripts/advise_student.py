@@ -2438,6 +2438,11 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
     plan = {1: [], 2: []}
     cred = {1: 0.0, 2: 0.0}
     later: List[Tuple[str, str]] = []
+    # Project rules as Fred's validator and Robyn's course planner apply them (FYP_LOAD, FYP_CORE):
+    # at most 32 other credits alongside EEE4022S, and no outstanding 1st to 3rd year core
+    # course in the same semester. Either needs a concession, so the plan avoids both.
+    fyp = "EEE4022S"
+    yr123 = {c for c in wanted if _curriculum_year(c, program) <= 3}
 
     repeats_used: List[str] = []
 
@@ -2457,11 +2462,24 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
         cr = float(COURSE_CREDITS.get(c, COURSE_CREDITS.get(c[:7], 16)))
         if cred[1] + cred[2] + cr > max_year:
             return "over the year's credit limit"
-        if cred[sem] + cr > max_sem:
+        # The project semester is limited by the project rule instead (40 + at most 32 other credits)
+        sem_cap = 72 if sem == 2 and (c == fyp or fyp in plan[2]) else max_sem
+        if cred[sem] + cr > sem_cap:
             return f"over the Semester {sem} credit limit"
         effective = set(passed) | (set(plan[1]) if sem == 2 else set())
         if not _prereqs_met(c, effective):
             return "prerequisites not yet met"
+        if c == fyp:
+            if cred[2] > 32:
+                return f"it would sit with {cred[2]:.0f} other credits in Semester 2, more than the 32 allowed alongside the project without a concession"
+            core_s2 = [x for x in plan[2] if x in yr123]
+            if core_s2:
+                return f"it would share Semester 2 with the first to third year core course {', '.join(core_s2)}, which needs a concession"
+        elif sem == 2 and fyp in plan[2]:
+            if cred[2] - 40 + cr > 32:
+                return "more than 32 other credits alongside the project in Semester 2"
+            if c in yr123:
+                return "a first to third year core course cannot share Semester 2 with the project without a concession"
         if check_clash and c not in ("EEE4022S", "EEE4124C", "EEE1000X", "EEE3000X"):
             tt = check_timetable_clashes(plan[sem] + [c])
             if any(c in " ".join(h["entries"]).upper() for h in tt["hard_clashes"]):
@@ -2474,13 +2492,7 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
         why = try_add(c)
         if why:
             later.append((c, why))
-    # Re-try deferred Semester 2 courses (a Semester 1 course may now be in the plan)
-    still: List[Tuple[str, str]] = []
-    for c, why in later:
-        if c not in plan[1] + plan[2]:
-            w2 = try_add(c) if why == "prerequisites not yet met" else why
-            if w2:
-                still.append((c, w2))
+    # Electives next, so that a Semester 1 elective can open EEE4022S in Semester 2
     added_elect = 0
     for o in elective_opts:
         if added_elect >= elect_needed:
@@ -2489,6 +2501,13 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
             continue
         if try_add(o) is None:
             added_elect += 1
+    # Re-try deferred courses whose prerequisite is now planned in Semester 1
+    still: List[Tuple[str, str]] = []
+    for c, why in later:
+        if c not in plan[1] + plan[2]:
+            w2 = try_add(c) if why == "prerequisites not yet met" else why
+            if w2:
+                still.append((c, w2))
     return {
         "S1": plan[1], "S2": plan[2],
         "s1_credits": cred[1], "s2_credits": cred[2], "credits": cred[1] + cred[2],
@@ -2552,9 +2571,12 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
         lines.append(_sem_sentence("Semester 2", s2, float(plan.get("s2_credits") or 0)))
     if not finishing:
         if planned <= target + 0.5:
-            lines.append(f"That is {planned:.0f} credits, so you need to pass all of them.")
+            lines.append(f"That is {planned:.0f} credits, so you need to pass {'it' if len(s1 + s2) == 1 else 'all of them'}.")
         else:
             lines.append(f"That is {planned:.0f} credits, so you can fail at most {planned - target:.0f} credits and still meet the condition.")
+    for d in plan.get("deferred") or []:
+        if d["course"] == "EEE4022S" and "concession" in d["reason"]:
+            lines.append(f"EEE4022S is not in this plan because {d['reason']}. Speak to me if you want to ask for that concession.")
     for r in plan.get("repeat_courses_used") or []:
         lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the 2027 timetable is final.")
     if code == "FECC" or finishing:

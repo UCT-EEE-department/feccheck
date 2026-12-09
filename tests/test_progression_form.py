@@ -39,3 +39,21 @@ import zipfile
 z = zipfile.ZipFile(io.BytesIO(x))
 assert not any(b"ABCDEF" in z.read(n) or b"DOE" in z.read(n) for n in z.namelist()), "identifier leaked"
 print("OK stats")
+
+# --- Final-year project checks (made-up finalists, tests/synthetic_finalists.csv) ---
+fin = json.loads(a.run_browser_cohort_triage(
+    open(os.path.join(here, "synthetic_finalists.csv")).read(), "eoy-exam", ""))["by_id"]
+def _fb(i): return fin[i]["form_basis"]
+# A: failed EEE4022F, passed EEE4022S at 78 -> FCH, project counted once
+assert fin["FINALA001"]["pc"] == "QUAL", fin["FINALA001"]["pc"]
+assert _fb("FINALA001")["totalcr"] == 582, _fb("FINALA001")["totalcr"]
+assert _fb("FINALA001")["hons_now"] == "FCH"
+# B: HONS
+assert _fb("FINALB002")["hons_now"] == "HONS"
+# C: only the project failed -> finalist, project in S2 of the plan, no AA for the project
+c = _fb("FINALC003")
+assert c["finalist_if_all_passed"] and c["cmissing"] == ["EEE4022S"] and not c["aa_course"]
+assert "EEE4022S" in c["plan_next_year"]["S2"] and "EEE4022F" not in json.dumps(c["plan_next_year"])
+# D: project 58 -> no honours despite a high average
+assert not _fb("FINALD004")["hons_now"]
+print("final-year project checks OK")

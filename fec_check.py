@@ -256,6 +256,22 @@ class FECCheck:
     #   Generate synthetic records for various scenarios
     # ----------------------------------------------------------------
 
+    @staticmethod
+    def _one_project_pass(srec_df, pip):
+        """Local change: pass at most one EEE4022 row in a scenario.
+        A failed EEE4022F and its EEE4022S repeat can both sit in the
+        current year; passing both would count the 40-credit project
+        twice. Keep a row already passed, else the last (S) row."""
+        proj = pip & srec_df['course'].astype(str).str.contains('EEE4022', na=False)
+        if proj.sum() <= 1:
+            return pip
+        pip = pip.copy()
+        recs = srec_df['perc'].astype(str)
+        already = proj & ((pd.to_numeric(recs, errors='coerce') >= 50) | recs.isin(['PA', 'UP', '50C']))
+        keep = already[already].index[-1] if already.any() else proj[proj].index[-1]
+        pip.loc[proj & (pip.index != keep)] = False
+        return pip
+
     def flagyearpassed(self, strec: Dict[str, Any]) -> Dict[str, Any]:
         """All courses for current year PA (Pass)"""
         srec_df = strec['srec'].copy(deep=True)
@@ -263,6 +279,7 @@ class FECCheck:
         cyear = strec['ystats']['yr'].max()
         # Courses cancelled under a leave of absence (LOA) cannot be passed
         pip = (srec_df['yt'] == cyear) & (srec_df['symbol'].astype(str).str.strip() != 'LOA')
+        pip = self._one_project_pass(srec_df, pip)
         
         srec_df.loc[pip, 'perc'] = 'PA'
         srec_df.loc[pip, 'symbol'] = 'PA'
@@ -280,6 +297,7 @@ class FECCheck:
         pip = srec_df['yt'] == cyear
         course_suffixes = srec_df['course'].str[7]
         pip = pip & course_suffixes.isin(['S', 'C']) & (srec_df['symbol'].astype(str).str.strip() != 'LOA')
+        pip = self._one_project_pass(srec_df, pip)
         
         srec_df.loc[pip, 'perc'] = 'PA'
         srec_df.loc[pip, 'symbol'] = 'PA'
@@ -648,7 +666,8 @@ class FECCheck:
         if ii.sum() == 1:
             res4022 = pd.to_numeric(srec_df[ii]['perc'].iloc[0], errors='coerce')
         elif ii.sum() > 1:
-            print("Warning: Multiple EEE4022 passes found.")
+            # Local change: use the best passing mark (was left at -1)
+            res4022 = pd.to_numeric(srec_df[ii]['perc'], errors='coerce').max()
         
         # Return object with results
         qres = {
