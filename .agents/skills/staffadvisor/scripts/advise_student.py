@@ -2586,8 +2586,9 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     planned = float(plan.get("credits") or 0)
     lines = ["DRAFT for the programme convener to check before sending."]
     if base == "RACC":
-        lines.append(f"You have been readmitted on conditions ({code})"
-                     + (", to take effect when you return from leave." if on_leave else f" for {nyear}."))
+        lines.append(f"The Readmission Appeal Committee has granted you a concession to continue in your programme ({code})"
+                     + (", to take effect when you return from leave." if on_leave else f" in {nyear}.")
+                     + " These are the conditions.")
     elif on_leave and base == "FECR":
         lines.append(f"When you return from leave, you may continue on conditions set by the FEC ({code}).")
     elif base == "FECC":
@@ -2637,7 +2638,7 @@ _PC_WORDS = {
     "CONT": "continue in good standing (CONT)",
     "FECR": "continue only on conditions set by the FEC (FECR)",
     "QUAL": "qualify for your degree (QUAL)",
-    "RENN": "be excluded (RENN)",
+    "RENN": "not be eligible to continue (RENN)",
 }
 
 
@@ -2693,7 +2694,8 @@ def recommendation_text(basis: Dict[str, Any], code: str) -> str:
                 lines.append(f"That means you need to pass {'it' if len(supps) == 1 else 'all of them'}.")
         lines.append(f"If you pass {'it' if len(supps) == 1 else 'all of them'}, you will {_PC_WORDS.get(after, after)}." if after else "")
         if fail == "RENN":
-            lines.append("If you do not reach that total, you will be excluded (RENN). You may then appeal, or apply for readmission after an interval of at least one year (FB8.7).")
+            lines.append("If you do not reach that total, you will not be eligible to continue (RENN). Because these results decide whether you may continue, "
+                         "you must also lodge a readmission appeal now, in case you do not pass: appeal to a Faculty Readmission Appeal Committee (RAC), using the RAC Service Request in PeopleSoft Self Service, by that faculty's deadline. Late appeals are not accepted, and the RAC's decision is final.")
         elif fail:
             lines.append(f"If you do not reach that total, you will {_PC_WORDS.get(fail, fail)}, and I will send you the conditions.")
         if after == "FECR" or fail == "FECR":
@@ -2713,8 +2715,9 @@ def recommendation_text(basis: Dict[str, Any], code: str) -> str:
                      + (f": {thr:.0f}." if thr else "."))
     if thr:
         lines.append(f"In {cyear} you passed {ccrp:.0f} credits from courses that count towards your degree, and the minimum needed to avoid exclusion was {thr:.0f}.")
-    lines.append(f"This means you may not renew your registration for {nyear} ({code}).")
-    lines.append("You may appeal this decision. If you do not appeal, or the appeal is unsuccessful, you may apply for readmission after an interval of at least one year, with evidence of academic rehabilitation or significantly improved motivation (FB8.7).")
+    lines.append(f"This means you are not eligible to continue in {nyear} ({code}).")
+    lines.append("You may appeal to a Faculty Readmission Appeal Committee (RAC), using the RAC Service Request in PeopleSoft Self Service, by that faculty's deadline. Late appeals are not accepted, and the RAC's decision is final. The RAC considers events beyond your control, the evidence for them, and evidence that the difficulties have been resolved or planned for.")
+    lines.append("If you do not appeal, or the appeal is unsuccessful, you may apply for readmission after an interval of at least one year, with evidence of academic rehabilitation or significantly improved motivation (FB8.7).")
     need = max(0.0, basis["rcurcr"] - basis["totalcr"])
     lines.append(f"You still need {need:.0f} credits for your degree.")
     plan = basis.get("plan_next_year") or {}
@@ -2723,7 +2726,7 @@ def recommendation_text(basis: Dict[str, Any], code: str) -> str:
         lines.append("If you are readmitted, a one-year plan that follows the Department's guideline (no more than 120 credits a year and 60 a semester, lowest curriculum year first) would be:")
         lines.extend(pl)
         planned = float(plan.get("credits") or 0)
-        lines.append(f"That is {planned:.0f} credits. The conditions of any readmission are set by the FEC, not by this plan.")
+        lines.append(f"That is {planned:.0f} credits. The conditions of any readmission are set by the RAC or the FEC, not by this plan.")
         for r in plan.get("repeat_courses_used") or []:
             lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the {nyear} timetable is final.")
     lines.append("Please contact me to discuss an appeal or your options.")
@@ -2820,7 +2823,8 @@ def generate_progression_form_base64(payload_json: str) -> str:
         "HONS and FCH: from FECCheck's honours test (FB9.2: minimum time; credit-weighted average 65 and EEE4022 60 or more for HONS, 75 and 75 for FCH). Filled only for qualifying codes (QUAL, QUAS, LQUA, POTA, POTS).",
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction is a rule only for BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3), so this is N for every EEE student.",
         "Concession text: a DRAFT for FECR, LECR, DJCR, FECC, LFCC and DJPF rows only, with the condition left for you to complete. It is not a decision.",
-        "SUPP, RENN or LRNN recommendation text: a DRAFT for the supplementary codes SUPP, FECP, LSUP, LECP, DJPS and DJPB, the exclusion codes RENN, LRNN and DJPR, and the readmitted-on-conditions codes RACC and LRCC (with the one-year plan as the conditions). DJPN and RUSR are left blank because their meaning is not defined in FECCheck. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
+        "Code meanings follow UCT's Glossary of Higher Education Planning Terms (Academic Standing Codes): RENN academically not eligible to continue, SUPP continue if supp/DE exams passed and must appeal in case they are failed, RACC concession (RAC) to continue in the same faculty and programme. The L and DJ combined codes are not defined there; FECCheck maps them to the plain codes.",
+        "SUPP, RENN or LRNN recommendation text: a DRAFT for the supplementary codes SUPP, FECP, LSUP, LECP, DJPS and DJPB, the exclusion codes RENN, LRNN and DJPR, and the RAC concession codes RACC and LRCC (with the one-year plan as the conditions). DJPN and RUSR are left blank because their meaning is not defined in FECCheck. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
         "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
         "N+1 and N+2: filled for RENN and for codes that could still end in RENN (SUPP, FECP, LECR, LRCC, LRNN, LSUP, LECP, DJPR, DJCR). Years in EEE are counted as FECCheck counts them, from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 and N+2 but never changes a code because of them.",
     ]:

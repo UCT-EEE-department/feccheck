@@ -68,7 +68,7 @@ def _rec(i, code=None):
 fecp = _rec("SUPPAA001")[REC]
 assert "MAM2084S" in fecp and "at least 16 more credits" in fecp and "(FECR)" in fecp, fecp
 supp = _rec("SUPPBB002")[REC]
-assert "excluded (RENN)" in supp and "FB8.7" in supp, supp
+assert "not be eligible to continue (RENN)" in supp and "lodge a readmission appeal now" in supp, supp
 lrnn = _rec("LRNNCC003")
 assert "half the usual credits: 56" in lrnn[REC] and "(LRNN)" in lrnn[REC], lrnn[REC]
 assert lrnn["FECC or FECR concession text"] == ""
@@ -85,7 +85,7 @@ for c in ("DJPR", "LRNN", "RENN"):
     assert f"({c})" in a.progression_form_fields(_b, c)[REC] and "FB8.7" in a.progression_form_fields(_b, c)[REC], c
 for c in ("RACC", "LRCC"):
     t = a.progression_form_fields(_b, c)
-    assert "readmitted on conditions" in t[REC] and t["FECC or FECR concession text"] == "", c
+    assert "Readmission Appeal Committee has granted you a concession" in t[REC] and t["FECC or FECR concession text"] == "", c
 for c in ("DJPS", "DJPB", "LSUP", "LECP"):
     assert "supplementary examinations" in a.progression_form_fields(sr["SUPPBB002"]["form_basis"], c)[REC], c
 for c in ("DJPN", "RUSR", "CONT", "QUAL"):
