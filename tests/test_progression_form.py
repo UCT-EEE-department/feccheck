@@ -57,3 +57,24 @@ assert "EEE4022S" in c["plan_next_year"]["S2"] and "EEE4022F" not in json.dumps(
 # D: project 58 -> no honours despite a high average
 assert not _fb("FINALD004")["hons_now"]
 print("final-year project checks OK")
+
+# --- SUPP, FECP, RENN and LRNN recommendation text (made-up, tests/fixtures/synthetic_supp_renn.csv) ---
+REC = "SUPP, RENN or LRNN recommendation text"
+sr = json.loads(a.run_browser_cohort_triage(
+    open(os.path.join(here, "fixtures", "synthetic_supp_renn.csv")).read(), "eoy-exam", ""))["by_id"]
+def _rec(i, code=None):
+    b = sr[i]["form_basis"]
+    return a.progression_form_fields(b, code or sr[i]["lenses"]["eoy_exam"]["pc"])
+fecp = _rec("SUPPAA001")[REC]
+assert "MAM2084S" in fecp and "at least 16 more credits" in fecp and "(FECR)" in fecp, fecp
+supp = _rec("SUPPBB002")[REC]
+assert "excluded (RENN)" in supp and "FB8.7" in supp, supp
+lrnn = _rec("LRNNCC003")
+assert "half the usual credits: 56" in lrnn[REC] and "(LRNN)" in lrnn[REC], lrnn[REC]
+assert lrnn["FECC or FECR concession text"] == ""
+renn = a.progression_form_fields(fin["FINALC003"]["form_basis"], "RENN")[REC]
+assert "appeal" in renn and "EEE4022S" in renn, renn
+assert _rec("SUPPAA001", "CONT")[REC] == ""
+# Electives are never planned ahead of the final curriculum year
+assert "HUB2005F" not in fecp
+print("recommendation text OK")

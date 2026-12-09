@@ -731,7 +731,7 @@ async function downloadDeltaTemplate() {
 // Local addition, 9 Dec 2026. Code used = convenor decision if made, else engine code.
 // ---------------------------------------------------------------------------
 const FORM_HEADERS = [
-  "HONS Y/N", "FCH Y/N", "Distinction Y/N", "FECC or FECR concession text",
+  "HONS Y/N", "FCH Y/N", "Distinction Y/N", "FECC or FECR concession text", "SUPP, RENN or LRNN recommendation text",
   "Finalist Yes/No", "N+1 information when the RENN decision is made", "N+2 information when the RENN decision is made"
 ];
 
@@ -767,7 +767,7 @@ async function renderProgressionFormBox() {
   const f = JSON.parse(await pyodide.runPythonAsync(`advise_student.progression_form_fields_json(_js_form_basis, _js_form_code)`));
   const sim = (passOverrides.size || failOverrides.size || loaOverrides.size) ? " <span class=\"badge amber\">what-if active</span>" : "";
   box.innerHTML = `
-    <div style="font-size:0.8rem; color:#475569; margin-bottom:0.35rem;">Using <strong>${escapeHtml(code)}</strong> (${escapeHtml(source)})${sim}. Concession text is a draft for you to edit. CRS Finalist flag: ${basis.crs_finalist ? "Yes" : "No"}.</div>
+    <div style="font-size:0.8rem; color:#475569; margin-bottom:0.35rem;">Using <strong>${escapeHtml(code)}</strong> (${escapeHtml(source)})${sim}. Concession and recommendation texts are drafts for you to edit. CRS Finalist flag: ${basis.crs_finalist ? "Yes" : "No"}.</div>
     <table><tbody>${FORM_HEADERS.map((h) => `<tr><th style="width:15rem; text-align:left; vertical-align:top;">${escapeHtml(h)}</th><td>${escapeHtml(f[h] || "")}</td></tr>`).join("")}</tbody></table>`;
 }
 

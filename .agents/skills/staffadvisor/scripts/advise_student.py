@@ -2239,6 +2239,7 @@ PROGRESSION_FORM_HEADERS = [
     "FCH Y/N",
     "Distinction Y/N",
     "FECC or FECR concession text",
+    "SUPP, RENN or LRNN recommendation text",
     "Finalist Yes/No",
     "N+1 information when the RENN decision is made",
     "N+2 information when the RENN decision is made",
@@ -2272,6 +2273,21 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
     cy = srec_df[(srec_df["yt"] == cyear) & (srec_df["symbol"].astype(str).str.strip() != "LOA")
                  & (~srec_df["course"].isin(["EEE1000X", "EEE3000X"]))] if not srec_df.empty else srec_df
     cr_registered = float(pd.to_numeric(cy["crt"], errors="coerce").fillna(0).sum()) if not cy.empty else 0.0
+    # Supplementary and deferred examinations outstanding this year (same test as FECCheck's suppdes)
+    supps = []
+    if not srec_df.empty:
+        recs = srec_df["perc"].astype(str)
+        sp = (srec_df["yt"] == cyear) & (recs.str.contains(r"[0-9].*S", regex=True, na=False)
+                                         | recs.str.contains("OSS", regex=False, na=False) | recs.isin(["DE", "OS"]))
+        for _, r in srec_df[sp].iterrows():
+            kind = "deferred" if str(r["perc"]).strip() in ("DE", "OS") else "supplementary"
+            supps.append({"course": str(r["course"]).strip(), "credits": float(pd.to_numeric(r["crt"], errors="coerce") or 0), "kind": kind})
+    # Credit threshold FECCheck tested against, read from its message ("98<116 (ret, ...)")
+    def _thr(msg):
+        m = re.search(r"(\d+)\s*[<>]=?\s*(\d+)", str(msg))
+        return float(m.group(2)) if m else None
+    thr_now = _thr(pcres["pcs"]["pmess"])
+    thr_after = _thr(pcsp["pmess"])
     return {
         "cr_registered": cr_registered,
         "plan_next_year": plan,
@@ -2296,6 +2312,12 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
         "ccyfailed": list(pcs["ccyfailed"]),
         "cmissing": list(pcs["cmissing"]),
         "suppdes": list(pcres["suppdes"]),
+        "supps": supps,
+        "pc_if_supps_passed": str(pcsp["pc"]),
+        "pc_if_supps_failed": str(pcres["pcs"]["pc"]),
+        "thr_now": thr_now,
+        "thr_after_supps": thr_after,
+        "pmess_now": str(pcres["pcs"]["pmess"]),
         "aa_course": str(pcres["aa_course"] or ""),
     }
 
@@ -2446,8 +2468,13 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
 
     repeats_used: List[str] = []
 
+    # Electives belong to the final curriculum year (Y4, or Y5 on ASPECT), whatever their code level
+    final_year = 5 if len(program) > 2 and program[2] == "8" else 4
+    elective_only = {o for o in elective_opts if o not in wanted}
+
     def try_add(c: str) -> Optional[str]:
-        if _curriculum_year(c, program) > ceiling:
+        yr = final_year if c in elective_only else _curriculum_year(c, program)
+        if yr > ceiling:
             return f"a later year of the curriculum (after the year {lowest} and {lowest + 1} courses)"
         why = _try_add(c)
         alt = REPEAT_COURSES_2027.get(c)
@@ -2587,6 +2614,103 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     return " ".join(l for l in lines if l)
 
 
+SUPP_TEXT_CODES = {"SUPP", "FECP", "LSUP", "LECP"}
+RENN_TEXT_CODES = {"RENN", "LRNN"}
+_PC_WORDS = {
+    "CONT": "continue in good standing (CONT)",
+    "FECR": "continue only on conditions set by the FEC (FECR)",
+    "QUAL": "qualify for your degree (QUAL)",
+    "RENN": "be excluded (RENN)",
+}
+
+
+def _plan_sentences(plan: Dict[str, Any]) -> List[str]:
+    out = []
+    if plan.get("S1"):
+        out.append(_sem_sentence("Semester 1", list(plan["S1"]), float(plan.get("s1_credits") or 0)))
+    if plan.get("S2"):
+        out.append(_sem_sentence("Semester 2", list(plan["S2"]), float(plan.get("s2_credits") or 0)))
+    return out
+
+
+def recommendation_text(basis: Dict[str, Any], code: str) -> str:
+    """Draft recommendation to the student for SUPP/FECP (and their leave forms LSUP/LECP)
+    and for RENN/LRNN. Sources: 2026 EBE Handbook FB7.1 (supplementary examinations),
+    FB8.6(a) (supplementary and deferred results count), FB8.7 (appeal, readmission after
+    at least a year); Department guideline (Yunus Abdul Gaffar) for the plan. A draft only."""
+    code = (code or "").strip().upper()
+    if code not in SUPP_TEXT_CODES | RENN_TEXT_CODES:
+        return ""
+    cyear = basis["cyear"]
+    nyear = cyear + 1
+    ccrp = float(basis.get("ccrp") or 0)
+    lines = ["DRAFT for the programme convener to check before sending."]
+    leave = code.startswith("L")
+
+    if code in SUPP_TEXT_CODES:
+        supps = basis.get("supps") or [{"course": c, "credits": 0, "kind": "supplementary"} for c in basis.get("suppdes") or []]
+        sup = [x["course"] for x in supps if x["kind"] == "supplementary"]
+        de = [x["course"] for x in supps if x["kind"] == "deferred"]
+        parts = []
+        if sup:
+            parts.append(f"a supplementary examination in {_course_list(sup)}" if len(sup) == 1 else f"supplementary examinations in {_course_list(sup)}")
+        if de:
+            parts.append(f"a deferred examination in {_course_list(de)}" if len(de) == 1 else f"deferred examinations in {_course_list(de)}")
+        lines.append(f"You have been granted {' and '.join(parts)}. Their results count towards this year's credits and decide whether you may continue.")
+        tot = sum(float(x.get("credits") or 0) for x in supps)
+        thr = basis.get("thr_now")
+        after = basis.get("pc_if_supps_passed", "")
+        fail = basis.get("pc_if_supps_failed", "")
+        if thr:
+            short = max(0.0, thr - ccrp)
+            aim = "avoid exclusion" if fail == "RENN" else "continue in good standing"
+            if fail == "RENN" and after == "CONT":
+                aim = "avoid exclusion and continue in good standing"
+            if leave:
+                lines.append(f"Because you were on leave of absence for part of the year, the requirement is half the usual credits: {thr:.0f}.")
+            lines.append(f"You have passed {ccrp:.0f} credits this year. To {aim} you need {thr:.0f}, so you must pass at least {short:.0f} more credits"
+                         + (f" from these examinations, which carry {tot:.0f} credits in all." if tot else " from these examinations."))
+            if tot and short > tot - 0.5:
+                lines.append(f"That means you need to pass {'it' if len(supps) == 1 else 'all of them'}.")
+        lines.append(f"If you pass {'it' if len(supps) == 1 else 'all of them'}, you will {_PC_WORDS.get(after, after)}." if after else "")
+        if fail == "RENN":
+            lines.append("If you do not reach that total, you will be excluded (RENN). You may then appeal, or apply for readmission after an interval of at least one year (FB8.7).")
+        elif fail:
+            lines.append(f"If you do not reach that total, you will {_PC_WORDS.get(fail, fail)}, and I will send you the conditions.")
+        if after == "FECR" or fail == "FECR":
+            pl = _plan_sentences(basis.get("plan_next_year") or {})
+            if pl:
+                lines.append(f"On conditions, a {nyear} plan that follows the Department's guideline (no more than 120 credits a year and 60 a semester, lowest curriculum year first) would be:")
+                lines.extend(pl)
+                for r in (basis.get("plan_next_year") or {}).get("repeat_courses_used") or []:
+                    lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the {nyear} timetable is final.")
+        lines.append("Please make sure you know the examination dates and venues, and tell me at once if you cannot write.")
+        return " ".join(l for l in lines if l)
+
+    # RENN / LRNN
+    thr = basis.get("thr_now")
+    if leave:
+        lines.append(f"You were on leave of absence for part of {cyear}, so you needed only half the usual credits"
+                     + (f": {thr:.0f}." if thr else "."))
+    if thr:
+        lines.append(f"In {cyear} you passed {ccrp:.0f} credits from courses that count towards your degree, and the minimum needed to avoid exclusion was {thr:.0f}.")
+    lines.append(f"This means you may not renew your registration for {nyear} ({code}).")
+    lines.append("You may appeal this decision. If you do not appeal, or the appeal is unsuccessful, you may apply for readmission after an interval of at least one year, with evidence of academic rehabilitation or significantly improved motivation (FB8.7).")
+    need = max(0.0, basis["rcurcr"] - basis["totalcr"])
+    lines.append(f"You still need {need:.0f} credits for your degree.")
+    plan = basis.get("plan_next_year") or {}
+    pl = _plan_sentences(plan)
+    if pl:
+        lines.append("If you are readmitted, a one-year plan that follows the Department's guideline (no more than 120 credits a year and 60 a semester, lowest curriculum year first) would be:")
+        lines.extend(pl)
+        planned = float(plan.get("credits") or 0)
+        lines.append(f"That is {planned:.0f} credits. The conditions of any readmission are set by the FEC, not by this plan.")
+        for r in plan.get("repeat_courses_used") or []:
+            lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the {nyear} timetable is final.")
+    lines.append("Please contact me to discuss an appeal or your options.")
+    return " ".join(l for l in lines if l)
+
+
 def progression_form_fields(basis: Dict[str, Any], code: str) -> Dict[str, str]:
     """The seven progression form fields for one student under the given code
     (the convener's decision if made, else FECCheck's). Concession text is a draft."""
@@ -2606,6 +2730,7 @@ def progression_form_fields(basis: Dict[str, Any], code: str) -> Dict[str, str]:
     out["Finalist Yes/No"] = "Yes" if basis.get("finalist_if_all_passed") else "No"
 
     out["FECC or FECR concession text"] = concession_instruction(basis, code)
+    out["SUPP, RENN or LRNN recommendation text"] = recommendation_text(basis, code)
 
     if code in FORM_RENN_RISK_CODES:
         prefix = "" if code == "RENN" else f"If RENN follows ({code}): "
@@ -2624,7 +2749,7 @@ def progression_form_fields_json(basis_json: str, code: str) -> str:
 
 
 def generate_progression_form_base64(payload_json: str) -> str:
-    """One row per student with the seven progression form fields, as .xlsx (base64).
+    """One row per student with the progression form fields, as .xlsx (base64).
     payload: {"lens_key": ..., "rows": [{campusId, name, program, decision, triage}]}"""
     import base64
     import openpyxl
@@ -2659,7 +2784,7 @@ def generate_progression_form_base64(payload_json: str) -> str:
             lens_pc,
         ] + [fields[h] for h in PROGRESSION_FORM_HEADERS] + ["Yes" if basis.get("crs_finalist") else ("No" if basis else "")])
         n += 1
-    widths = [12, 26, 9, 9, 16, 10, 8, 8, 10, 60, 9, 60, 60, 9]
+    widths = [12, 26, 9, 9, 16, 10, 8, 8, 10, 60, 60, 9, 60, 60, 9]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[ox_col_letter(i)].width = w
     for row in ws.iter_rows(min_row=2):
@@ -2676,6 +2801,7 @@ def generate_progression_form_base64(payload_json: str) -> str:
         "HONS and FCH: from FECCheck's honours test (FB9.2: minimum time; credit-weighted average 65 and EEE4022 60 or more for HONS, 75 and 75 for FCH). Filled only for qualifying codes (QUAL, QUAS, LQUA, POTA, POTS).",
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction is a rule only for BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3), so this is N for every EEE student.",
         "Concession text: a DRAFT for FECR, LECR, DJCR and FECC rows only, with the condition left for you to complete. It is not a decision.",
+        "SUPP, RENN or LRNN recommendation text: a DRAFT for SUPP, FECP, LSUP, LECP, RENN and LRNN rows. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
         "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
         "N+1 and N+2: filled for RENN and for codes that could still end in RENN (SUPP, FECP, LECR, LRCC, LRNN, LSUP, LECP, DJPR, DJCR). Years in EEE are counted as FECCheck counts them, from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 and N+2 but never changes a code because of them.",
     ]:
