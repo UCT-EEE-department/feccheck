@@ -755,7 +755,11 @@ class FECCheck:
         if srec_df is None or ystats_df is None or ystats_df.empty: return False
         
         cyear = ystats_df['yr'].max()
-        lycreg = srec_df[srec_df['yt'] == cyear]['course']
+        s_cy = srec_df[srec_df['yt'] == cyear]
+        if s_cy.empty: return False
+        # Ignore LOA-cancelled courses and 0-credit practical training when detecting active single-semester reg
+        s_active = s_cy[(s_cy['symbol'].astype(str).str.strip() != 'LOA') & (~s_cy['course'].isin(['EEE1000X', 'EEE3000X']))]
+        lycreg = s_active['course'] if not s_active.empty else s_cy['course']
         if lycreg.empty: return False
         
         # Extract the 8th character (index 7) of the course code for the suffix
@@ -907,6 +911,11 @@ class FECCheck:
                 'TU_FECR': 60,   # First year transferee FECR limit
                 'RET_FECR': ret_limit,  # Returning FECR limit
             }
+
+        last_pcode_up = str(ystats_df.iloc[-1].get('pcode', '')).strip().upper() if (ystats_df is not None and not ystats_df.empty) else ''
+        rloa_single_sem = (last_pcode_up == 'RLOA') and ssreg
+        if rloa_single_sem:
+            limits = {k: v * 0.5 for k, v in limits.items()}
 
         # Check if the only unsatisfied requirements are EEE1000X and/or EEE3000X
         is_quas_practical = False
@@ -1071,6 +1080,9 @@ class FECCheck:
         last_pcode = str(ystats_df.iloc[-1].get('pcode', '')).strip().upper() if (ystats_df is not None and not ystats_df.empty) else ''
         djpp_flag = (last_pcode == 'DJPP') or last_pcode.startswith('DJP')
         odr_pc = DJPP_CODE_MAP.get(pc, pc) if djpp_flag else pc
+        if rloa_single_sem and pc in ('CONT', 'FECR', 'RENN'):
+            pmess = f"{pmess} [RLOA single-sem 0.5x]"
+            comments_list.append("Single-semester RLOA: 0.5x readmission threshold applied")
         if djpp_flag:
             comments_list.append(f"DJPP on CRS: report combined ODR code {odr_pc} (DJPP/{pc}) — do not overwrite DJPP with plain {pc}")
         if NON_CURRICULUM_COURSES and not srec_df.empty:
