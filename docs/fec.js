@@ -1818,6 +1818,9 @@ function renderDashboard(audit, hasSim) {
   const framing = actionFraming(mainPc);
   const lensTitle = LENS_INFO[activeLens]?.title || activeLens;
 
+  let vs1Title = "Graded Now (Curr)";
+  let vs1Pc = s.actual_pc || "";
+  let vs1Cr = s.ccrp;
   let vs2Title = "Supps / DE Passed (pcsp)";
   let vs2Pc = s.pcsp_pc || "";
   let vs2Cr = s.pcsp_ccrp ?? audit.lenses?.eoy_exam?.alt_ccrp ?? "-";
@@ -1825,7 +1828,14 @@ function renderDashboard(audit, hasSim) {
     vs2Title = "Pass All Registered (PY)";
     vs2Pc = audit.lenses?.cleanup?.pc || "";
     vs2Cr = audit.lenses?.py?.ccrp ?? "-";
-  } else if (activeLens === "midyear" || activeLens === "ps2") {
+  } else if (activeLens === "midyear") {
+    vs1Title = "Pass Sem 2 (PS2)";
+    vs1Pc = audit.lenses?.ps2?.pc || "";
+    vs1Cr = audit.lenses?.ps2?.ccrp ?? "-";
+    vs2Title = "S2 + S1 Supps (PsPremB)";
+    vs2Pc = audit.lenses?.pspremb?.pc || "";
+    vs2Cr = audit.lenses?.pspremb?.ccrp ?? "-";
+  } else if (activeLens === "ps2") {
     vs2Title = "Pass Sem 2 (PS2)";
     vs2Pc = audit.lenses?.ps2?.pc || "";
     vs2Cr = audit.lenses?.ps2?.ccrp ?? "-";
@@ -1846,8 +1856,8 @@ function renderDashboard(audit, hasSim) {
 
       <div class="vs-row">
         <div class="vs-box">
-          <div style="color:#475569; font-size:0.71rem; text-transform:uppercase;">Graded Now (Curr)</div>
-          <div><span class="badge ${pcBadgeClass(s.actual_pc)}">${escapeHtml(s.actual_pc)}</span> <span style="color:#475569;">(${s.ccrp} cr)</span></div>
+          <div style="color:#475569; font-size:0.71rem; text-transform:uppercase;">${escapeHtml(vs1Title)}</div>
+          <div><span class="badge ${pcBadgeClass(vs1Pc)}">${escapeHtml(vs1Pc || "-")}</span> <span style="color:#475569;">(${vs1Cr} cr)</span></div>
         </div>
         <div class="vs-box">
           <div style="color:#475569; font-size:0.71rem; text-transform:uppercase;">${escapeHtml(vs2Title)}</div>
