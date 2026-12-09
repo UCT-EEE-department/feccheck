@@ -67,7 +67,7 @@ def test_python_crs_dialects():
             assert len(feco.stinfo) == 1, f"{name}: FECCheck filtered out student"
             res = feco.genfecdecision(feco.stinfo[0])
             if name == "bom_crlf_and_loa":
-                assert res["pc"] == "LEAV", f"{name}: expected LEAV, got {res['pc']}"
+                assert res["pc"] == "LCNT", f"{name}: expected LCNT, got {res['pc']}"
             else:
                 assert res["pc"] in ("CONT", "RENN"), f"{name}: unexpected pc {res['pc']}"
                 assert res["pcs"]["ccrp"] == 30.0, f"{name}: expected 30.0 cr, got {res['pcs']['ccrp']}"

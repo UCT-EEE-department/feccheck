@@ -33,6 +33,19 @@ DJPP_CODE_MAP = {
     'LEAV': 'DJPL',
 }
 
+# Concatenated ODR Leave-of-Absence standing codes per ODR YEP Academic Standing Codes
+LEAV_CODE_MAP = {
+    'CONT': 'LCNT',
+    'FECC': 'LFCC',
+    'FECP': 'LECP',
+    'FECR': 'LECR',
+    'QUAL': 'LQUA',
+    'RACC': 'LRCC',
+    'RENN': 'LRNN',
+    'SUPP': 'LSUP',
+}
+PRIOR_LOA_CODES = set(LEAV_CODE_MAP.values())
+
 def is_completed_record(record: Dict[str, Any]) -> bool:
     """Return True if the CRS record is already marked Completed (this Term) with QUAL standing."""
     sinfo = record.get('sinfo') or []
@@ -921,8 +934,42 @@ class FECCheck:
             pc = 'QUAS'
             pmess = f"Outstanding Practical Training; {quas_hons}" if quas_hons else "Outstanding Practical Training"
         elif leavf:
-            pc = 'LEAV'
-            pmess = strec['leavmess']
+            last_pcode_up = str(ystats_df.iloc[-1].get('pcode', '')).strip().upper() if (ystats_df is not None and not ystats_df.empty) else ''
+            if last_pcode_up in PRIOR_LOA_CODES:
+                pc = last_pcode_up
+                pmess = f"Prior {last_pcode_up}; {strec['leavmess']}"
+            else:
+                # Check if student attempted non-LOA courses in current year (e.g. Sem 1 before Sem 2 LOA)
+                s_cyear = srec_df[srec_df['yt'] == cyear] if not srec_df.empty else srec_df
+                non_loa = s_cyear[(s_cyear['symbol'].astype(str).str.strip() != 'LOA') & (~s_cyear['course'].isin(['EEE1000X', 'EEE3000X']))] if not s_cyear.empty else s_cyear
+                if non_loa.empty:
+                    pc = 'LCNT'
+                    pmess = f"Full-year / prior-reg LOA ({strec['leavmess']})"
+                else:
+                    # Pro-rata 0.5x threshold for single-semester assessment before S2 LOA
+                    if yfreg == cyear:
+                        r_lim, f_lim = limits['FU_RENN'] * 0.5, limits['FU_FECR'] * 0.5
+                        if ccrp < r_lim:
+                            base_pc, pmess = 'RENN', f"{ccrp:.0f}<{r_lim:.0f} (S1 pro-rata, first year; {strec['leavmess']})"
+                        elif ccrp < f_lim:
+                            base_pc, pmess = 'FECR', f"{ccrp:.0f}<{f_lim:.0f} (S1 pro-rata, first year; {strec['leavmess']})"
+                        else:
+                            base_pc, pmess = 'CONT', f"{ccrp:.0f}>={f_lim:.0f} (S1 pro-rata, first year; {strec['leavmess']})"
+                    elif (tfer in [1, 2]) and (eedur == 1):
+                        t_lim = limits['TU_FECR'] * 0.5
+                        if ccrp < t_lim:
+                            base_pc = 'FECR' if nstrikes == 0 else 'RENN'
+                            pmess = f"{ccrp:.0f}<{t_lim:.0f} (S1 pro-rata, transf; {strec['leavmess']})"
+                        else:
+                            base_pc, pmess = 'CONT', f"{ccrp:.0f}>={t_lim:.0f} (S1 pro-rata, transf; {strec['leavmess']})"
+                    else:
+                        ret_lim = limits['RET_FECR'] * 0.5
+                        if ccrp < ret_lim:
+                            base_pc = 'FECR' if nstrikes == 0 else 'RENN'
+                            pmess = f"{ccrp:.0f}<{ret_lim:.0f} (S1 pro-rata, ret; {strec['leavmess']})"
+                        else:
+                            base_pc, pmess = 'CONT', f"{ccrp:.0f}>={ret_lim:.0f} (S1 pro-rata, ret; {strec['leavmess']})"
+                    pc = LEAV_CODE_MAP.get(base_pc, 'LEAV')
         
         # First Year Checks
         elif yfreg == cyear:

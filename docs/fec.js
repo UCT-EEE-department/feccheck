@@ -5,7 +5,8 @@ const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
 const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
-const CACHE_SCHEMA_VER = "v4";
+const CACHE_SCHEMA_VER = "v5";
+const LOA_CODES = new Set(["LEAV", "LCNT", "LECR", "LFCC", "LECP", "LQUA", "LRCC", "LRNN", "LSUP"]);
 
 const LENS_INFO = {
   eoy_exam: {
@@ -60,6 +61,14 @@ const REVIEW_PRIORITY = {
   POTA: 7,
   QUAL: 8,
   LEAV: 9,
+  LCNT: 9,
+  LQUA: 9,
+  LECR: 9,
+  LRCC: 9,
+  LRNN: 9,
+  LFCC: 9,
+  LECP: 9,
+  LSUP: 9,
   CONT: 10
 };
 
@@ -117,7 +126,7 @@ function escapeHtml(s) {
 function pcBadgeClass(pc) {
   if (pc === "QUAL" || pc === "FCH" || pc === "HONS") return "blue";
   if (pc === "CONT" || pc === "POTA" || pc === "POTS" || pc === "POTA/POTS") return "green";
-  if (pc === "SUPP" || pc === "FECP" || pc === "QUAS" || pc === "LEAV") return "amber";
+  if (pc === "SUPP" || pc === "FECP" || pc === "QUAS" || LOA_CODES.has(pc)) return "amber";
   return "red";
 }
 
@@ -128,8 +137,8 @@ function actionFraming(pc) {
   if (pc === "QUAL") {
     return { label: "✓ AUTO-CLEAR — Qualifies to Graduate", cardCls: "clear-border", chipCls: "blue" };
   }
-  if (pc === "LEAV") {
-    return { label: "🏖️ LEAVE OF ABSENCE — Pending / LOA Standing", cardCls: "", chipCls: "amber" };
+  if (LOA_CODES.has(pc)) {
+    return { label: `🏖️ LEAVE OF ABSENCE — ${pc} Standing`, cardCls: "", chipCls: "amber" };
   }
   if (pc === "SUPP" || pc === "QUAS") {
     return { label: "⏳ CONDITIONAL — Awaiting Pending Supp / DE / Prac", cardCls: "", chipCls: "amber" };
@@ -1275,7 +1284,7 @@ function computeGroupProgress(indices) {
       stats.unrevFecr++;
     } else if (code === "SUPP" || code === "QUAS") {
       stats.unrevSupp++;
-    } else if (["CONT", "QUAL", "POTA", "POTS", "LEAV"].includes(code)) {
+    } else if (["CONT", "QUAL", "POTA", "POTS"].includes(code) || LOA_CODES.has(code)) {
       stats.unrevClear++;
     } else {
       stats.unrevFecr++;
@@ -1498,7 +1507,8 @@ function matchesCodeFilter(cid, codeFilter) {
   if (codeFilter === "UNREVIEWED_RENN") return !decided && code === "RENN";
   if (codeFilter === "UNREVIEWED_FECR_FECP") return !decided && (code === "FECR" || code === "FECP");
   if (codeFilter === "UNREVIEWED_SUPP_QUAS") return !decided && (code === "SUPP" || code === "QUAS");
-  if (codeFilter === "UNREVIEWED_CLEAR") return !decided && ["CONT", "QUAL", "POTA", "POTS", "LEAV"].includes(code);
+  if (codeFilter === "UNREVIEWED_CLEAR") return !decided && (["CONT", "QUAL", "POTA", "POTS"].includes(code) || LOA_CODES.has(code));
+  if (codeFilter === "LEAV") return LOA_CODES.has(code);
 
   if (codeFilter === "AUTO_CLEAR") return ["CONT", "POTA", "POTS"].includes(code);
   if (codeFilter === "MUST_REVIEW") return ["RENN", "FECR", "FECP"].includes(code);
@@ -1536,6 +1546,7 @@ function renderTriageChips(streamMatches) {
     const code = getLensCodeForStudent(cid);
     if (!t || !code) { uncached++; continue; }
     if (["CONT", "POTA", "POTS"].includes(code)) c.AUTO_CLEAR++;
+    else if (LOA_CODES.has(code)) c.LEAV++;
     else if (c[code] !== undefined) c[code]++;
     if (t.aa_course) c.AA++;
   }
