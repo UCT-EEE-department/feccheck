@@ -2232,7 +2232,7 @@ def run_student_planner_audit(req_json: str) -> str:
 
 # ---------------------------------------------------------------------------
 # Progression form fields (HONS, FCH, Distinction, concession text, Finalist,
-# N+1 and N+2 information). Added for Robyn's local copy, 9 Dec 2026.
+# N+1 and N+2 information). Added 9 Dec 2026 (Mechatronics convener).
 # ---------------------------------------------------------------------------
 PROGRESSION_FORM_HEADERS = [
     "HONS Y/N",
@@ -2541,7 +2541,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     plan = basis.get("plan_next_year") or {}
     s1, s2 = list(plan.get("S1") or []), list(plan.get("S2") or [])
     planned = float(plan.get("credits") or 0)
-    lines = ["DRAFT for Robyn to check before sending."]
+    lines = ["DRAFT for the programme convener to check before sending."]
     if code == "LECR":
         lines.append(f"When you return from leave, you may continue on conditions set by the FEC ({code}).")
     elif code == "FECC":
