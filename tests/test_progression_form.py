@@ -166,9 +166,9 @@ print("vacation work OK")
 # on its own (another elective never stands in for a named one), plus 48 elective credits
 from program_defs import PROGRAM_SPECS
 _core = [sp for sp in PROGRAM_SPECS if sp["code"] == "EB011" and sp["start_year"] <= 2023 <= sp["end_year"]][0]["core"]
-def _plan(missing, extra):
+def _plan(missing, extra, **kw):
     passed = {c for c in _core if c not in missing} | set(extra)
-    return a.plan_next_year(passed, [c for c in _core if c in missing], "EB011", 2023, attempted=set(missing), rcurcr=576)
+    return a.plan_next_year(passed, [c for c in _core if c in missing], "EB011", 2023, attempted=set(missing), rcurcr=576, **kw)
 _fy = ["CML4607F", "EEE4113F", "EEE4125C", "EEE4124C", "EEE4022S"]
 pb_ = _plan(_fy, ["EEE4114F", "EEE4120F"])          # none of the three passed: two planned, then the project
 assert {"EEE4117F", "EEE4118F"} <= set(pb_["S1"]) and "EEE4022S" in pb_["S2"] and not pb_["elective_shortfall"], pb_
@@ -192,6 +192,22 @@ assert sr.endswith("In 2027, EEE4117F cannot be planned (EEE3091F must be passed
                    "EEE4119F cannot be planned (lecture clash with EEE3091F on the 2027 timetable)."), sr
 pr2 = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], ["EEE4114F"])
 assert pr2["S1"] == ["EEE3091F", "EEE3092F", "EEE4118F"] and pr2["credits"] == 88, pr2   # no surplus HUB4049F
+# Robyn's choice (10 Dec 2026): in the FEC texts a required named elective is planned despite a lecture clash, and
+# the text says the clash needs the convener's approval (the student planner's own suggestions stay clash-free)
+pc_ = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], ["EEE4114F"], allow_named_clash=True)
+assert pc_["S1"] == ["EEE3091F", "EEE3092F", "EEE4118F", "EEE4119F"] and pc_["S2"] == ["EEE4022S"] and not pc_["elective_shortfall"], pc_
+assert pc_["clash_flags"] == [{"course": "EEE4119F", "with": ["EEE3091F"], "when": "Wednesday 10:00 to 12:00"}], pc_
+_cb = tri["ABCDEF002"]["form_basis"]
+_cc = dict(_cb, plan_next_year=pc_, cmissing=list(pc_["S1"]) + list(pc_["S2"]), totalcr=float(_cb["rcurcr"]) - pc_["credits"])
+_ct = a.concession_condition(_cc, "FECR")
+assert _ct == ("In 2027, pass EEE3091F (16 credits), EEE3092F (16 credits), EEE4118F (16 credits) and EEE4119F (16 credits) in "
+               "Semester 1, and EEE4022S (40 credits) in Semester 2, the last courses you need for your degree. EEE4119F and EEE3091F "
+               "have a lecture clash on the 2027 timetable (Wednesday 10:00 to 12:00), so you need the programme convener's approval "
+               "to take them together."), _ct
+assert a.concession_instruction(_cc, "FECR").count("have a lecture clash") == 1
+assert "have a lecture clash" in a.recommendation_text(_cc, "RENN")
+pn_ = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], [], allow_named_clash=True)   # no elective passed: 16 credits still short
+assert "EEE4119F" in pn_["S1"] and [e["kind"] for e in pn_["elective_shortfall"]] == ["credits"], pn_
 # Third-year courses and the whole final year outstanding: one elective goes ahead of the final-year core so that
 # EEE4022S (40 credits) fits in Semester 2, instead of CML4607F and EEE4113F filling Semester 1
 pw_ = _plan(["EEE3091F", "EEE3092F"] + _fy, [])

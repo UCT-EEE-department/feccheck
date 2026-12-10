@@ -2682,7 +2682,7 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
         lim = np1_limits(_need, _N + 1 - int(pcs["eedur"]), _N + 2 - int(pcs["eedur"]), *guide_limits(aspect))
         plan = plan_next_year(passed, list(pcs["cmissing"]), program, int(pcs["yfdreg"]),
                               max_year=int(lim["max_year"]), max_sem=int(lim["max_sem"]),
-                              attempted=attempted, rcurcr=int(pcs["rcurcr"]))
+                              attempted=attempted, rcurcr=int(pcs["rcurcr"]), allow_named_clash=True)
         plan["np1"] = lim
     except Exception as exc:  # never let planning break the FEC page
         plan = {"error": str(exc)}
@@ -2914,10 +2914,14 @@ def _prereqs_met(code: str, passed: Set[str]) -> bool:
 
 def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: int,
                    max_year: int = GUIDE_MAX_YEAR_CREDITS, max_sem: int = GUIDE_MAX_SEM_CREDITS,
-                   attempted: Optional[Set[str]] = None, rcurcr: int = 560) -> Dict[str, Any]:
+                   attempted: Optional[Set[str]] = None, rcurcr: int = 560,
+                   allow_named_clash: bool = False) -> Dict[str, Any]:
     """One-year registration for a student on conditions: outstanding courses, lowest
     curriculum year first, prerequisites met (a Semester 1 course in the plan counts for
-    Semester 2), no lecture clash on the 2027 grid, within the credit caps. Never EEE4022F."""
+    Semester 2), no lecture clash on the 2027 grid, within the credit caps. Never EEE4022F.
+    allow_named_clash (FEC texts, Robyn's choice on 10 Dec 2026): when a required named
+    elective (Mechatronics: two of EEE4117F, EEE4118F and EEE4119F) can only be fitted despite
+    a lecture clash, plan it anyway and flag the clash for the convener's approval."""
     std = program[:2] + "0" + program[3:] if len(program) >= 5 else program
     wanted: List[str] = []
     for m in cmissing:
@@ -3062,6 +3066,26 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
             why = try_add(o)
             if why:
                 elective_why[o] = why
+    # A required named elective blocked only by a lecture clash with a planned course: planned
+    # anyway when the rule cannot be met otherwise, with the clash flagged for the convener.
+    clash_flags: List[Dict[str, Any]] = []
+    if allow_named_clash:
+        for n_req, opts in ne_rules:
+            for o in opts:
+                if sum(1 for x in opts if _done(x) or _planned(x)) >= n_req:
+                    break
+                if _done(o) or _planned(o) or elective_why.get(o) != "lecture clash on the 2027 timetable":
+                    continue
+                sem = sem_of(o)
+                hits = [h for h in check_timetable_clashes(plan[sem] + [o])["hard_clashes"]
+                        if o in [t.upper() for t in h["entries"] if not t.endswith("_P")]]
+                if _try_add(o, check_clash=False) is None:
+                    others: List[str] = []
+                    for h in hits:
+                        others += [t.upper() for t in h["entries"] if not t.endswith("_P") and t.upper() != o
+                                   and t.upper() not in others]
+                    clash_flags.append({"course": o, "with": others, "when": _clash_when(hits)})
+                    elective_why.pop(o, None)
     # Re-try deferred courses whose prerequisite is now planned in Semester 1 (EEE4022S after
     # a Semester 1 elective), before more electives are added for the credit total.
     retried: List[Tuple[str, str]] = []
@@ -3149,8 +3173,40 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
         "elective_shortfall": elective_short,
         "electives_due": final_year <= ceiling,
         "repeat_courses_used": repeats_used,
+        "clash_flags": clash_flags,
         "max_year": max_year, "max_sem": max_sem,
     }
+
+
+def _clash_when(hits: List[Dict[str, Any]]) -> str:
+    """'Wednesday 10:00 to 12:00' from the clashing one-hour periods of check_timetable_clashes."""
+    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+    by_day: Dict[str, List[int]] = {}
+    for h in hits:
+        try:
+            hr = int(str(h["time"]).split(":")[0])
+        except Exception:
+            continue
+        by_day.setdefault(str(h["day"]), []).append(hr)
+    parts = []
+    for d in sorted(by_day, key=lambda x: days.index(x) if x in days else 9):
+        hrs = sorted(set(by_day[d]))
+        start = prev = hrs[0]
+        for hr in hrs[1:] + [None]:
+            if hr is not None and hr == prev + 1:
+                prev = hr
+                continue
+            parts.append(f"{d} {start:02d}:00 to {prev + 1:02d}:00")
+            if hr is not None:
+                start = prev = hr
+    return _join_and(parts) if parts else "the 2027 timetable"
+
+
+def _clash_sentences(plan: Dict[str, Any]) -> List[str]:
+    """A required elective planned despite a lecture clash (allow_named_clash)."""
+    return [f"{c['course']} and {_join_and(c['with'])} have a lecture clash on the 2027 timetable ({c['when']}), "
+            "so you need the programme convener's approval to take them together."
+            for c in (plan.get("clash_flags") or []) if c.get("with")]
 
 
 def _sem_sentence(label: str, codes: List[str], credits: float) -> str:
@@ -3306,15 +3362,16 @@ def concession_condition(basis: Dict[str, Any], code: str) -> str:
         return (f"{f['When']}, pass the remaining {f['need']:.0f} credits you need for your degree"
                 + (f", including {_course_list(core)}." if core else "."))
     if f["specific"]:
+        clash = _clash_sentences(f["plan"])
         if f["complete"] and extras:
-            return (f"{f['When']}, pass {_sem_phrase(f['plan'])}. Also {extras}. "
-                    "These are the last requirements for your degree.")
+            return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}. Also {extras}. "
+                             "These are the last requirements for your degree."] + clash)
         if f["complete"]:
-            return (f"{f['When']}, pass {_sem_phrase(f['plan'])}, "
-                    f"the last {'course' if n == 1 else 'courses'} you need for your degree.")
+            return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}, "
+                             f"the last {'course' if n == 1 else 'courses'} you need for your degree."] + clash)
         return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}"
                          f" ({f['planned']:.0f} credits{'' if n == 1 else ' in all'})."]
-                        + _elective_short_sentences(f["plan"], f["nyear"]))
+                        + _elective_short_sentences(f["plan"], f["nyear"]) + clash)
     return (f"{f['When']}, pass at least {f['target']:.0f} credits from courses that count towards your degree. "
             f"Register for no more than {f['max_year']} credits for the year and no more than {f['max_sem']} credits in either semester. "
             "Register for outstanding courses from the lowest curriculum year first."
@@ -3365,6 +3422,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
         # Only when the electives are all that would be left after this year (final-year students)
         if planned + f["comp_cr"] + f["elect_short_cr"] >= f["need"] - 0.5:
             lines.extend(_elective_short_sentences(plan, nyear))
+        lines.extend(_clash_sentences(plan))
     elif not f["complete"]:
         lines.append("These are the outstanding courses you can register for, lowest curriculum year first.")
     for d in plan.get("deferred") or []:
@@ -3403,7 +3461,7 @@ def _plan_sentences(plan: Dict[str, Any]) -> List[str]:
         out.append(_sem_sentence("Semester 1", list(plan["S1"]), float(plan.get("s1_credits") or 0)))
     if plan.get("S2"):
         out.append(_sem_sentence("Semester 2", list(plan["S2"]), float(plan.get("s2_credits") or 0)))
-    return out
+    return out + _clash_sentences(plan)
 
 
 def recommendation_text(basis: Dict[str, Any], code: str) -> str:
