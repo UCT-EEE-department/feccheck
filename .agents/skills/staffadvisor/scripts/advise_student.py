@@ -890,7 +890,9 @@ def _ga_rules_like_mechatronics(ga2: List[str], ga3_course: str, ga5_course: str
     rules = {k: [dict(a) for a in v] for k, v in GA_RULES_MECHATRONICS.items()}
     rules["GA2"] = [{"all": [list(ga2)]}]
     rules["GA3"] = [{"all": [[ga3_course], ["EEE4113F"]]}]
-    rules["GA5"] = [{"all": [_P]}, {"all": [[ga5_course]]}]
+    # GA5 moved to EEE4022 after the 576-credit curricula (Robyn, 10 Dec 2026), so the
+    # third-year course counts only on those, as in the Mechatronics sheet.
+    rules["GA5"] = [{"all": [_P]}, {"all": [[ga5_course]], "only_576": True}]
     return rules
 
 
@@ -909,10 +911,10 @@ GA_SOURCE_BY_PROGRAMME = {
     "EB011": GA_RULES_SOURCE,
     "EB009": ("DRAFT for Electrical: built like the Mechatronics FEC sheet rules from the GA tags on the "
               "Department's ECSA evidence folders (GA2: EEE4118F, EEE4121F or EEE4126F; GA3: EEE3098S and "
-              "EEE4113F; GA5: EEE4022 or EEE3100S). Not yet confirmed by the Electrical convener."),
+              "EEE4113F; GA5: EEE4022, or EEE3100S on the 576-credit curriculum). Not yet confirmed by the Electrical convener."),
     "EB022": ("DRAFT for Electrical and Computer: built like the Mechatronics FEC sheet rules from the GA tags "
               "on the Department's ECSA evidence folders (GA2: EEE4118F, EEE4120F or EEE4121F; GA3: EEE3097S "
-              "and EEE4113F; GA5: EEE4022 or EEE3096S). Not yet confirmed by the ECE convener."),
+              "and EEE4113F; GA5: EEE4022, or EEE3096S on the 576-credit curriculum). Not yet confirmed by the ECE convener."),
 }
 
 
