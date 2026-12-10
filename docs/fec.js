@@ -964,7 +964,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210cap";
+    const v = "?v=20261210grad";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -2238,6 +2238,8 @@ function renderDashboard(audit, hasSim) {
     `<li><strong>${escapeHtml(g.label || "48-Credit Elective Basket")}</strong> (${g.earned_credits}/${g.required_credits} cr): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Met ✓" : "Unmet"}</span> — <code>${escapeHtml(g.evidence || "None")}</code></li>`
   ).join("");
 
+  document.getElementById("gradReqsBox").innerHTML = window.renderGradReqsHtml
+    ? window.renderGradReqsHtml(c.graduation_requirements, { showRules: true }) : "";
   document.getElementById("tcertBox").innerHTML = `
     <p style="margin-top:0;"><strong>Core Courses Passed:</strong> ${c.core_passed_count} / ${c.core_total_count} • <strong>Honours:</strong> ${escapeHtml(s.honours_eligibility)}</p>
     ${p.comments ? `<p style="font-size:0.8rem; color:#475569; margin:0.35rem 0;"><strong>Spec &amp; Equivalencies:</strong> ${escapeHtml(p.comments)}</p>` : ""}

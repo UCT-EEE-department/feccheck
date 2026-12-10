@@ -839,6 +839,211 @@ def _assemble_lenses(
     }
 
 
+# ---------------------------------------------------------------------------
+# Outstanding requirements for graduation (local addition, 10 Dec 2026).
+# Graduate attributes (GA1 to GA11), complementary studies, vacation work,
+# electives, core and credits. The GA rules are the Mechatronics convener's
+# FEC spreadsheet formulas (July 2026 template, eb011 and eb811 sheets).
+# Fred's FEC check has no GA logic of its own.
+# ---------------------------------------------------------------------------
+GA_NAMES = {
+    "GA1": "Problem solving",
+    "GA2": "Application of scientific and engineering knowledge",
+    "GA3": "Engineering design",
+    "GA4": "Investigations, experiments and data analysis",
+    "GA5": "Engineering methods, skills and tools, including IT",
+    "GA6": "Professional and technical communication",
+    "GA7": "Impact of engineering activity",
+    "GA8": "Individual, team and multidisciplinary working",
+    "GA9": "Independent learning ability",
+    "GA10": "Engineering professionalism",
+    "GA11": "Engineering management",
+}
+_P = ["EEE4022S", "EEE4022F"]          # final-year project, either semester
+_CAP = ["EEE4125C", "EEE4006C"]        # capstone design
+_IMP = ["EEE4124C", "MEC4063C"]        # impact of engineering
+# Each GA: a list of alternatives. An alternative is a list of groups, every
+# group needs one pass from its list. "only_576" limits an alternative to the
+# 576-credit curricula.
+GA_RULES_MECHATRONICS: Dict[str, List[Dict[str, Any]]] = {
+    "GA1": [{"all": [_P]}],
+    "GA2": [{"all": [["EEE4118F", "EEE4119F", "EEE4120F"]]}],
+    "GA3": [{"all": [["EEE3099S"], ["EEE4113F"]]}],
+    "GA4": [{"all": [_P]}],
+    "GA5": [{"all": [_P]}, {"all": [["EEE3096S"]], "only_576": True}],
+    "GA6": [{"all": [_P, _CAP]}],
+    "GA7": [{"all": [["EEE4113F"], _IMP]}],
+    "GA8": [{"all": [_P, ["EEE4113F"], _CAP, _IMP]}],
+    "GA9": [{"all": [_P]}],
+    "GA10": [{"all": [["EEE4113F"], _CAP]}],
+    "GA11": [{"all": [["EEE4125C", "EEE4051C"]]}],
+}
+# Older or special-permission codes still count as passes but are not offered
+# as the way to meet a GA (EEE4022F only by special permission, Robyn 9 Dec 2026).
+GA_OLD_CODES = {"EEE4022F", "EEE4006C", "MEC4063C", "EEE4051C"}
+GA_RULES_SOURCE = ("Mechatronics FEC spreadsheet GA formulas (July 2026 template). "
+                   "A GA is met by passing the courses shown. Not yet checked against the Handbook.")
+
+
+def _ga_alt_text(alt: Dict[str, Any]) -> str:
+    parts = [" or ".join(g) if len(g) > 1 else g[0] for g in alt["all"]]
+    parts = [f"({p})" if " or " in p and len(alt["all"]) > 1 else p for p in parts]
+    txt = " and ".join(parts)
+    return txt + (" (576-credit curricula only)" if alt.get("only_576") else "")
+
+
+def ga_status(passed: Set[str], registered: Set[str], planned: Set[str], rcurcr: int,
+              rules: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> List[Dict[str, Any]]:
+    """Status of each GA: met, registered (met if this year's courses pass),
+    planned (met if the planned courses pass) or outstanding."""
+    rules = rules or GA_RULES_MECHATRONICS
+
+    def _has(code_set: Set[str], code: str) -> bool:
+        return is_req_token_satisfied(code, code_set)[0]
+
+    out = []
+    for ga, alts in rules.items():
+        live = [a for a in alts if not a.get("only_576") or rcurcr >= 576]
+        status, evidence, needs = "outstanding", [], []
+        for level, pool in (("met", passed), ("registered", passed | registered),
+                            ("planned", passed | registered | planned)):
+            for alt in live:
+                hits = []
+                for grp in alt["all"]:
+                    hit = next((c for c in grp if _has(pool, c)), None)
+                    if hit is None:
+                        break
+                    hits.append(hit)
+                else:
+                    status, evidence = level, hits
+                    break
+            if evidence:
+                break
+        if status != "met":
+            # what is still missing, for the simplest live alternative
+            best = None
+            for alt in live:
+                miss = [g for g in alt["all"] if not any(_has(passed, c) for c in g)]
+                if best is None or len(miss) < len(best):
+                    best = miss
+            needs = [" or ".join([c for c in g if c not in GA_OLD_CODES] or g) for g in (best or [])]
+        out.append({
+            "id": ga,
+            "name": GA_NAMES.get(ga, ga),
+            "status": status,
+            "evidence": evidence,
+            "needs": needs,
+            "rule": " or ".join(_ga_alt_text(a) for a in live),
+        })
+    return out
+
+
+def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
+                            passed: Set[str], registered: Set[str],
+                            core_rows: "pd.DataFrame", necore: List[Dict[str, Any]],
+                            cecore: List[Dict[str, Any]],
+                            planned: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Everything still standing between the student and graduation."""
+    planned_set = {str(c).strip().upper() for c in (planned or []) if str(c).strip()}
+    pool_reg = registered - passed
+    mech_560 = (prog_code[:2] + "0" + prog_code[3:]) == "EB011" and rcurcr < 576
+
+    def _row_status(req: str, sat: bool) -> str:
+        if sat:
+            return "met"
+        if is_req_token_satisfied(req, pool_reg)[0] or (req == "COMPSTUD" and _compstud_in(pool_reg)):
+            return "registered"
+        if req in planned_set or (req == "COMPSTUD" and _compstud_in(planned_set)):
+            return "planned"
+        return "outstanding"
+
+    comp_list = next((eq[1:] for eq in COURSE_EQUIVALENCIES if eq and eq[0] == "COMPSTUD"), [])
+
+    def _compstud_in(codes: Set[str]) -> bool:
+        return any(c in comp_list for c in codes)
+
+    rows = {}
+    if core_rows is not None and not core_rows.empty:
+        for _, r in core_rows.iterrows():
+            rows[str(r["Req"])] = (bool(r["Sat"]), str(r["Satev"]))
+
+    items: List[Dict[str, Any]] = []
+    # Credits
+    items.append({
+        "group": "Credits", "id": "CREDITS", "label": f"{rcurcr} EEE credits",
+        "status": "met" if totalcr >= rcurcr else "outstanding",
+        "detail": f"{totalcr:.0f} of {rcurcr} passed" + ("" if totalcr >= rcurcr else f", {rcurcr - totalcr:.0f} to go"),
+    })
+    # Complementary studies
+    for req, label in (("COMPSTUD", "Complementary studies course"), ("ASL1200S", "ASL1200S (or an approved complementary studies course)")):
+        if req == "ASL1200S" and mech_560:
+            continue
+        if req in rows:
+            sat, ev = rows[req]
+            items.append({"group": "Complementary studies", "id": req, "label": label,
+                          "status": _row_status(req, sat), "detail": f"Passed: {ev}" if sat and ev else ""})
+    # Vacation work
+    for req, label in (("EEE1000X", "EEE1000X vacation work (first)"), ("EEE3000X", "EEE3000X vacation work (second)")):
+        if req in rows:
+            sat, ev = rows[req]
+            items.append({"group": "Vacation work", "id": req, "label": label,
+                          "status": _row_status(req, sat), "detail": ""})
+    # Other core courses. ASL1200S and CON2026S are core only on the 576-credit
+    # curricula (2026 Handbook, Mechatronics notes); program_defs lists them for
+    # 2025 starters too, so they are left out below 576.
+    for req, (sat, ev) in rows.items():
+        if req in ("COMPSTUD", "ASL1200S", "EEE1000X", "EEE3000X") or sat:
+            continue
+        if req == "CON2026S" and mech_560:
+            continue
+        items.append({"group": "Core courses", "id": req,
+                      "label": f"{req} ({COURSE_CREDITS.get(req, 16)} cr)",
+                      "status": _row_status(req, False), "detail": ""})
+    # Electives
+    for g in list(necore) + list(cecore):
+        if "required_count" in g:
+            det = f"{g['passed_count']} of {g['required_count']} passed, from {', '.join(g['options'])}"
+        else:
+            det = f"{g['earned_credits']:.0f} of {g['required_credits']} cr, from {', '.join(g['options'])}"
+        st = "met" if g["satisfied"] else (
+            "registered" if any(c in pool_reg for c in g["options"]) else (
+                "planned" if any(c in planned_set for c in g["options"]) else "outstanding"))
+        items.append({"group": "Electives", "id": g["id"], "label": g["label"], "status": st, "detail": det})
+    # Graduate attributes
+    std_prog = prog_code[:2] + "0" + prog_code[3:]
+    ga_supported = std_prog == "EB011"
+    gas = ga_status(passed, pool_reg, planned_set, rcurcr) if ga_supported else []
+    for g in gas:
+        if g["status"] == "met":
+            det = "Met by " + ", ".join(g["evidence"])
+        else:
+            det = "Needs " + "; ".join(g["needs"])
+            if g["status"] in ("registered", "planned"):
+                det += f" ({'registered this year' if g['status'] == 'registered' else 'in the plan'})"
+        items.append({"group": "Graduate attributes", "id": g["id"], "label": f"{g['id']} {g['name']}",
+                      "status": g["status"], "detail": det, "rule": g["rule"]})
+
+    not_met = [i for i in items if i["status"] != "met"]
+    ga_out = [g["id"] for g in gas if g["status"] != "met"]
+    summary_bits = []
+    for grp in ("Credits", "Core courses", "Complementary studies", "Vacation work", "Electives", "Graduate attributes"):
+        n = len([i for i in not_met if i["group"] == grp])
+        if n:
+            summary_bits.append(f"{grp.lower()} ({n})")
+    return {
+        "programme_supported_for_ga": ga_supported,
+        "ga_source": GA_RULES_SOURCE if ga_supported else
+        "Graduate attribute rules are only set for Mechatronics (EB011/EB811).",
+        "items": items,
+        "graduate_attributes": gas,
+        "ga_outstanding": ga_out,
+        "outstanding_count": len(not_met),
+        "all_met": not not_met,
+        "summary": ("All graduation requirements met." if not not_met else
+                    "Still outstanding: " + ", ".join(summary_bits) + "."),
+    }
+
+
 def build_audit_dict(
     feco: FECCheck,
     strec: Dict[str, Any],
@@ -1137,6 +1342,9 @@ def build_audit_dict(
             "necore": necore_summary,
             "cecore": cecore_summary,
             "cmissing_raw": list(pcs["cmissing"]),
+            "graduation_requirements": graduation_requirements(
+                prog_code, int(pcs["rcurcr"]), float(pcs["totalcr"]), passed_codes,
+                {c["course"] for c in curr_courses if c["status"].startswith(("Pending", "Registered"))}, core_rows, necore_summary, cecore_summary, propose_courses),
         },
         "yearly_summary": ystats[["yr", "tt", "preg", "ayosn", "pcode", "TE", "CE", "Term", "Cum", "Wghtd"]].to_dict(orient="records"),
         "current_year_courses": curr_courses,

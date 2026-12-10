@@ -116,7 +116,7 @@ async function initEngine() {
     pill.textContent = "Loading FECCheck rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210cap";
+    const v = "?v=20261210grad";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -645,6 +645,8 @@ function renderStandingAndAudit() {
     `<li><strong>${escapeHtml(g.label || "48-Credit Elective Basket")}</strong> (${g.earned_credits}/${g.required_credits} cr): <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Satisfied" : "Incomplete"}</span> — Earned from: <code>${escapeHtml(g.evidence || "None")}</code></li>`
   ).join("");
 
+  document.getElementById("gradReqsBox").innerHTML = window.renderGradReqsHtml
+    ? window.renderGradReqsHtml(c.graduation_requirements, { showRules: true }) : "";
   document.getElementById("degreeAuditContent").innerHTML = `
     <p style="margin-top:0;"><strong>Core Courses Passed:</strong> ${c.core_passed_count} / ${c.core_total_count}</p>
     <h3>Outstanding Core Courses (${c.outstanding_cores.length})</h3>
