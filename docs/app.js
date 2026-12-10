@@ -116,13 +116,13 @@ async function initEngine() {
     pill.textContent = "Loading FECCheck rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210yunus";
+    const v = "?v=20261210yunus2";
     const files = [
-      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
-      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
-      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py" + v, "../fec_check.py"] },
-      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py" + v, "../.agents/skills/staffadvisor/scripts/advise_student.py"] },
-      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json" + v, "../timetable_schedule.json"] }
+      { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
+      { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },
+      { dest: "/app/fec_check.py", urls: ["./py/fec_check.py" + v, "../fec_check.py" + v] },
+      { dest: "/app/advise_student.py", urls: ["./py/advise_student.py" + v, "../.agents/skills/staffadvisor/scripts/advise_student.py" + v] },
+      { dest: "/app/timetable_schedule.json", urls: ["./py/timetable_schedule.json" + v, "../timetable_schedule.json" + v] }
     ];
     await Promise.all(files.map(async (f) => {
       const content = await fetchWithFallback(f.urls);
