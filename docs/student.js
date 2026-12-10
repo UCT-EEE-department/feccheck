@@ -96,7 +96,7 @@ async function initStudentEngine() {
     pill.textContent = "Loading EEE Rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210elec7";
+    const v = "?v=20261210elec8";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },
@@ -121,7 +121,7 @@ import advise_student
     populateDatalist();
 
     pyodideReady = true;
-    pill.textContent = "Planner Ready ✓ (version 20261210elec7)";
+    pill.textContent = "Planner Ready ✓ (version 20261210elec8)";
     pill.className = "pill ok";
 
     await refreshChecklistAndRun();
@@ -539,7 +539,7 @@ function renderProgressTab() {
     `<li><strong>${escapeHtml(g.label || `Specialist Electives (${g.id})`)}</strong>: ${g.passed_count} of ${g.required_count} passed <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Complete ✓" : "Still Needed"}</span> — Options: <code>${escapeHtml(g.options.join(", "))}</code></li>`
   ).join("");
   const ceHtml = c.cecore.map((g) =>
-    `<li><strong>${escapeHtml(g.label || "48-Credit Elective Basket")}</strong>: ${g.earned_credits} of ${g.required_credits} cr earned <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Complete ✓" : "Still Needed"}</span> — Eligible basket: <code>${escapeHtml(g.options.join(", "))}</code></li>`
+    `<li><strong>${escapeHtml(g.label || "48-Credit Elective Basket")}</strong>: ${g.earned_credits} of ${g.required_credits} cr earned <span class="badge ${g.satisfied ? "green" : "amber"}">${g.satisfied ? "Complete ✓" : "Still Needed"}</span> — Eligible basket: <code>${escapeHtml((g.options_offered || g.options).join(", "))}</code></li>`
   ).join("");
 
   document.getElementById("stuGradReqsBox").innerHTML = window.renderGradReqsHtml

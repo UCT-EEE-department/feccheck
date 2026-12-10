@@ -987,6 +987,43 @@ def ga_status(passed: Set[str], registered: Set[str], planned: Set[str], rcurcr:
     return out
 
 
+def _offered_electives(prog_code: str) -> Set[str]:
+    """Electives on the newest curriculum's lists for this programme, i.e. still offered.
+    Older options (HUB4045F, HUB2005F, EEE4123C, EEE2051L) count when passed but are not offered."""
+    p_ = str(prog_code or "").strip().upper()
+    std = p_[:2] + "0" + p_[3:] if len(p_) >= 5 else p_
+    specs = [sp for sp in PROGRAM_SPECS if sp["code"] == std]
+    if not specs:
+        return set()
+    newest = max(specs, key=lambda sp: sp["start_year"])
+    return {str(o) for r in list(newest.get("necore", [])) + list(newest.get("cecore", [])) for o in r[1:]}
+
+
+def _basket_named_owed(cgrp: Dict[str, Any], necore: List[Dict[str, Any]], passed: Set[str],
+                       offered: Set[str]) -> float:
+    """Credits that the named electives still owed (Mechatronics: two of EEE4117F, EEE4118F and
+    EEE4119F) will add to a credit basket (48 elective credits), since they count towards it."""
+    opts = set(cgrp.get("options") or [])
+    tot = 0.0
+    for g in necore or []:
+        short = int(g.get("required_count", 0)) - int(g.get("passed_count", 0))
+        if short <= 0 or g.get("satisfied"):
+            continue
+        rem = sorted(float(COURSE_CREDITS.get(o, 16)) for o in g.get("options") or []
+                     if o in opts and not is_req_token_satisfied(o, passed)[0] and (not offered or o in offered))
+        tot += sum(rem[:short])
+    return tot
+
+
+def _basket_still_open(cgrp: Dict[str, Any], necore: List[Dict[str, Any]], passed: Set[str], offered: Set[str]) -> bool:
+    """False when the named electives still owed complete the credit basket by themselves, so no
+    other elective is needed (e.g. EEE4114F passed: EEE4118F and EEE4119F bring it to 48)."""
+    if cgrp.get("satisfied"):
+        return False
+    rem = float(cgrp.get("required_credits", 0)) - float(cgrp.get("earned_credits", 0))
+    return _basket_named_owed(cgrp, necore, passed, offered) < rem - 0.5
+
+
 def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
                             passed: Set[str], registered: Set[str],
                             core_rows: "pd.DataFrame", necore: List[Dict[str, Any]],
@@ -1049,12 +1086,24 @@ def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
         items.append({"group": "Core courses", "id": req,
                       "label": f"{req} ({COURSE_CREDITS.get(req, 16)} cr)",
                       "status": _row_status(req, False), "detail": ""})
-    # Electives
+    # Electives. Only courses still offered are named as options (older ones count when passed),
+    # and a credit basket that the named electives still owed complete says so instead of
+    # listing every other elective (Robyn, 10 Dec 2026: no HUB course offered when not needed).
+    offered = _offered_electives(prog_code)
     for g in list(necore) + list(cecore):
+        opts_left = [o for o in g["options"] if not is_req_token_satisfied(o, passed)[0] and (not offered or o in offered)]
         if "required_count" in g:
-            det = f"{g['passed_count']} of {g['required_count']} passed, from {', '.join(g['options'])}"
+            det = f"{g['passed_count']} of {g['required_count']} passed" + (f", from {', '.join(opts_left)}" if not g["satisfied"] and opts_left else "")
         else:
-            det = f"{g['earned_credits']:.0f} of {g['required_credits']} cr, from {', '.join(g['options'])}"
+            done = [o for o in g["options"] if is_req_token_satisfied(o, passed)[0]]
+            det = f"{g['earned_credits']:.0f} of {g['required_credits']} cr" + (f" ({', '.join(done)})" if done else "")
+            if not g["satisfied"]:
+                owed = _basket_named_owed(g, necore, passed, offered)
+                rem = float(g["required_credits"]) - float(g["earned_credits"])
+                if owed and owed >= rem - 0.5:
+                    det += ". The named electives still needed complete it"
+                elif opts_left:
+                    det += f", {rem:.0f} to go, from {', '.join(opts_left)}"
         st = "met" if g["satisfied"] else (
             "registered" if any(c in pool_reg for c in g["options"]) else (
                 "planned" if any(c in planned_set for c in g["options"]) else "outstanding"))
@@ -1229,6 +1278,7 @@ def build_audit_dict(
         # Sum earned credits from evidence courses
         ev_codes = [x.split("(")[0].strip() for x in ev.split(",") if x.strip()]
         earned_cr = float(srecp_df[srecp_df["course"].isin(ev_codes)]["cre"].sum()) if ev_codes else 0.0
+        _off = _offered_electives(prog_code)
         cecore_summary.append({
             "id": req_id,
             "label": _friendly_req_label(req_id, prog_code),
@@ -1237,6 +1287,8 @@ def build_audit_dict(
             "satisfied": sat,
             "evidence": ev,
             "options": opts,
+            # Still offered (older options count when passed but are not offered)
+            "options_offered": [o for o in opts if not _off or o in _off],
         })
 
     # Honours diagnostics
@@ -2082,7 +2134,7 @@ def run_browser_audit(
     for grp in audit["certification"]["necore"]:
         for raw_code in grp["options"]:
             sat, _ = is_req_token_satisfied(raw_code, passed_codes)
-            if not sat:
+            if not sat and not grp.get("satisfied"):
                 code, map_note = _active_2027_registration_code(raw_code, prog_c)
                 if code not in seen_cand:
                     seen_cand.add(code)
@@ -2093,9 +2145,15 @@ def run_browser_audit(
                         "category": f"Specialist ({grp['id']})",
                         "note": f"Need {grp['required_count']} from list{map_note}",
                     })
+    _offered = _offered_electives(prog_c)
     for grp in audit["certification"]["cecore"]:
+        _open = _basket_still_open(grp, audit["certification"]["necore"], passed_codes, _offered)
         for raw_code in grp["options"]:
             sat, _ = is_req_token_satisfied(raw_code, passed_codes)
+            if _offered and raw_code not in _offered:
+                continue  # no longer offered (counts when passed)
+            if not _open:
+                continue  # the named electives still needed complete the basket
             if not sat:
                 code, map_note = _active_2027_registration_code(raw_code, prog_c)
                 if code not in seen_cand:
@@ -2600,7 +2658,7 @@ def run_student_planner_audit(req_json: str) -> str:
     for grp in audit["certification"]["necore"]:
         for raw_code in grp["options"]:
             sat, _ = is_req_token_satisfied(raw_code, passed_codes)
-            if not sat:
+            if not sat and not grp.get("satisfied"):
                 code, map_note = _active_2027_registration_code(raw_code, prog)
                 if code not in seen_cand:
                     seen_cand.add(code)
@@ -2611,9 +2669,15 @@ def run_student_planner_audit(req_json: str) -> str:
                         "category": f"Specialist ({grp['id']})",
                         "note": f"Need {grp['required_count']} from list{map_note}",
                     })
+    _offered = _offered_electives(prog)
     for grp in audit["certification"]["cecore"]:
+        _open = _basket_still_open(grp, audit["certification"]["necore"], passed_codes, _offered)
         for raw_code in grp["options"]:
             sat, _ = is_req_token_satisfied(raw_code, passed_codes)
+            if _offered and raw_code not in _offered:
+                continue  # no longer offered (counts when passed)
+            if not _open:
+                continue  # the named electives still needed complete the basket
             if not sat:
                 code, map_note = _active_2027_registration_code(raw_code, prog)
                 if code not in seen_cand:

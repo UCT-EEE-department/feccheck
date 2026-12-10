@@ -281,3 +281,21 @@ vals = [[c.value for c in r] for r in ws.iter_rows(min_row=2)]
 assert [v[2] for v in vals] == ["FINALB002", "FINALA001", "NOBODY999"] and vals[2][0] == "NOT IN CRS" and vals[1][0] == "QUAL", vals
 assert "NOBODY999" in wb["Notes"]["A4"].value
 print("OK faculty form list")
+
+# --- A named-elective student who passed EEE4114F by supplementary (UP): no HUB course (Robyn, 10 Dec 2026) ---
+_up = open(os.path.join(here, "fixtures", "synthetic_up_elective.csv")).read()   # made-up record
+_ub = json.loads(a.run_browser_cohort_triage(_up, "eoy-exam", ""))["by_id"]["UPSUPP001"]["form_basis"]
+assert _ub["plan_next_year"]["S1"] == ["EEE3091F", "EEE3092F", "EEE4118F", "EEE4119F"] and _ub["plan_next_year"]["S2"] == ["EEE4022S"], _ub["plan_next_year"]
+_ut = a.concession_condition(_ub, "FECR")
+assert "HUB" not in _ut and "Also complete your vacation work (EEE3000X)." in _ut, _ut
+_ua = json.loads(a.run_browser_audit(_up, phase="eoy-exam"))
+_ue = {i["id"]: i["detail"] for i in _ua["audit"]["certification"]["graduation_requirements"]["items"] if i["group"] == "Electives"}
+assert _ue["ECcred1"] == "16 of 48 cr (EEE4114F). The named electives still needed complete it", _ue
+assert [c["code"] for c in _ua["candidates"] if c["category"] != "Core"] == ["EEE4117F", "EEE4118F", "EEE4119F"], _ua["candidates"]
+assert all(not c["code"].startswith("HUB") for c in _ua["candidates"])
+# Without that elective the 48 credits need a third elective, and only courses still offered are named
+_ua2 = json.loads(a.run_browser_audit(_up.replace(",EEE4114F,UP,SP, 16.0, 16.0,T\n", ""), phase="eoy-exam"))
+_ue2 = {i["id"]: i["detail"] for i in _ua2["audit"]["certification"]["graduation_requirements"]["items"] if i["group"] == "Electives"}
+assert _ue2["ECcred1"] == "0 of 48 cr, 48 to go, from EEE4117F, EEE4118F, EEE4119F, EEE4114F, EEE4120F, HUB4049F", _ue2
+assert "HUB4045F" not in json.dumps(_ua2["candidates"]) and "HUB2005F" not in json.dumps(_ua2["candidates"])
+print("UP elective OK")
