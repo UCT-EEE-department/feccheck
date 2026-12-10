@@ -36,6 +36,7 @@
     if (gas.length) {
       const notDone = gas.filter((g) => g.status !== "met").length;
       html += `<h3 style="margin:0.8rem 0 0.3rem;">Graduate attributes (${gas.length - notDone} of ${gas.length} done)</h3>`;
+      if (gr.ga_rules_draft) html += `<p style="margin:0 0 0.3rem;"><span class="badge amber">Draft GA rules</span> <span style="font-size:0.8rem;">Not yet confirmed for this programme. See the note below.</span></p>`;
       html += `<table><thead><tr><th>GA</th><th>Status</th><th>Detail</th>${o.showRules ? "<th>Rule</th>" : ""}</tr></thead><tbody>${gas.map((g) =>
         `<tr><td>${esc(g.label)}</td><td>${badge(g.status)}</td><td style="font-size:0.82rem;">${esc(g.detail || "")}</td>${o.showRules ? `<td style="font-size:0.76rem; color:#475569;">${esc(g.rule || "")}</td>` : ""}</tr>`).join("")}</tbody></table>`;
     }

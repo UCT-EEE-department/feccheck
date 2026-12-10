@@ -881,8 +881,39 @@ GA_RULES_MECHATRONICS: Dict[str, List[Dict[str, Any]]] = {
 # Older or special-permission codes still count as passes but are not offered
 # as the way to meet a GA (EEE4022F only by special permission, Robyn 9 Dec 2026).
 GA_OLD_CODES = {"EEE4022F", "EEE4006C", "MEC4063C", "EEE4051C"}
-GA_RULES_SOURCE = ("Mechatronics FEC spreadsheet GA formulas (July 2026 template). "
-                   "A GA is met by passing the courses shown. Not yet checked against the Handbook.")
+GA_RULES_SOURCE = ("Mechatronics FEC spreadsheet GA formulas (July 2026 template), checked on 10 Dec 2026 "
+                   "against the GA tags on the Department's ECSA evidence folders (2018 to 2026): every course "
+                   "the rules use is tagged for that GA. A GA is met by passing the courses shown.")
+
+
+def _ga_rules_like_mechatronics(ga2: List[str], ga3_course: str, ga5_course: str) -> Dict[str, List[Dict[str, Any]]]:
+    rules = {k: [dict(a) for a in v] for k, v in GA_RULES_MECHATRONICS.items()}
+    rules["GA2"] = [{"all": [list(ga2)]}]
+    rules["GA3"] = [{"all": [[ga3_course], ["EEE4113F"]]}]
+    rules["GA5"] = [{"all": [_P]}, {"all": [[ga5_course]]}]
+    return rules
+
+
+# DRAFT rules for Electrical (EB009/EB809) and Electrical and Computer (EB022/EB822),
+# 10 Dec 2026. Built the same way as the Mechatronics sheet, from the GA tags on the
+# ECSA evidence folders: GA2 from the programme's GA2-tagged electives, GA3 from its
+# GA3-tagged third-year design course plus EEE4113F, GA5 from EEE4022 or its
+# GA5-tagged third-year course. GA1 and GA4 to GA11 use the common final-year core.
+# Not yet confirmed by those programmes' conveners.
+GA_RULES_BY_PROGRAMME: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
+    "EB011": GA_RULES_MECHATRONICS,
+    "EB009": _ga_rules_like_mechatronics(["EEE4118F", "EEE4121F", "EEE4126F"], "EEE3098S", "EEE3100S"),
+    "EB022": _ga_rules_like_mechatronics(["EEE4118F", "EEE4120F", "EEE4121F"], "EEE3097S", "EEE3096S"),
+}
+GA_SOURCE_BY_PROGRAMME = {
+    "EB011": GA_RULES_SOURCE,
+    "EB009": ("DRAFT for Electrical: built like the Mechatronics FEC sheet rules from the GA tags on the "
+              "Department's ECSA evidence folders (GA2: EEE4118F, EEE4121F or EEE4126F; GA3: EEE3098S and "
+              "EEE4113F; GA5: EEE4022 or EEE3100S). Not yet confirmed by the Electrical convener."),
+    "EB022": ("DRAFT for Electrical and Computer: built like the Mechatronics FEC sheet rules from the GA tags "
+              "on the Department's ECSA evidence folders (GA2: EEE4118F, EEE4120F or EEE4121F; GA3: EEE3097S "
+              "and EEE4113F; GA5: EEE4022 or EEE3096S). Not yet confirmed by the ECE convener."),
+}
 
 
 def _ga_alt_text(alt: Dict[str, Any]) -> str:
@@ -1011,8 +1042,8 @@ def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
         items.append({"group": "Electives", "id": g["id"], "label": g["label"], "status": st, "detail": det})
     # Graduate attributes
     std_prog = prog_code[:2] + "0" + prog_code[3:]
-    ga_supported = std_prog == "EB011"
-    gas = ga_status(passed, pool_reg, planned_set, rcurcr) if ga_supported else []
+    ga_supported = std_prog in GA_RULES_BY_PROGRAMME
+    gas = ga_status(passed, pool_reg, planned_set, rcurcr, GA_RULES_BY_PROGRAMME.get(std_prog)) if ga_supported else []
     for g in gas:
         if g["status"] == "met":
             det = "Met by " + ", ".join(g["evidence"])
@@ -1032,8 +1063,9 @@ def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
             summary_bits.append(f"{grp.lower()} ({n})")
     return {
         "programme_supported_for_ga": ga_supported,
-        "ga_source": GA_RULES_SOURCE if ga_supported else
-        "Graduate attribute rules are only set for Mechatronics (EB011/EB811).",
+        "ga_source": GA_SOURCE_BY_PROGRAMME.get(std_prog) if ga_supported else
+        "No graduate attribute rules are set for this programme.",
+        "ga_rules_draft": std_prog in ("EB009", "EB022"),
         "items": items,
         "graduate_attributes": gas,
         "ga_outstanding": ga_out,

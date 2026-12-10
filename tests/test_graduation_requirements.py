@@ -50,3 +50,13 @@ assert ids["COMPSTUD"] == "registered", ids
 assert "ASL1200S" not in ids and "CON2026S" not in ids, ids
 assert "graduate attributes (11)" in g["summary"] and "vacation work (1)" in g["summary"], g["summary"]
 print("OK graduation requirements")
+
+# Draft rules for Electrical and ECE (made-up passes)
+r9 = a.GA_RULES_BY_PROGRAMME["EB009"]
+st = {x["id"]: x["status"] for x in a.ga_status({"EEE4121F", "EEE3098S", "EEE4113F", "EEE3100S"}, set(), set(), 560, r9)}
+assert st["GA2"] == st["GA3"] == st["GA5"] == "met" and st["GA1"] == "outstanding", st
+r22 = a.GA_RULES_BY_PROGRAMME["EB022"]
+st = {x["id"]: x["status"] for x in a.ga_status({"EEE4120F", "EEE3097S", "EEE4113F", "EEE3096S"}, set(), set(), 560, r22)}
+assert st["GA2"] == st["GA3"] == st["GA5"] == "met", st
+assert a.GA_RULES_MECHATRONICS["GA3"] == [{"all": [["EEE3099S"], ["EEE4113F"]]}]   # Mechatronics untouched
+print("OK draft EB009/EB022")
