@@ -30,8 +30,8 @@ assert "EEE4022S" in c2 and "EEE4022F" not in c2 and "If you do not pass it" in 
 pb = tri["ABCDEF002"]["form_basis"]["plan_next_year"]
 # The N+1 pace (524 cr over 4 years = 131 a year) raises the limits, so PHY1013S fits in
 # Semester 2; with the plain 120/60 limits it goes to its repeat course PHY1015F in Semester 1.
-assert pb["np1"]["raised"] and pb["max_year"] == 131
-assert "PHY1013S" in pb["S2"] or ("PHY1015F" in pb["S1"] and "PHY1015F" in pb["repeat_courses_used"])
+assert pb["np1"]["out_of_reach"] and pb["max_year"] == 120 and pb["credits"] <= 120
+assert "PHY1015F" in pb["S1"] and "PHY1015F" in pb["repeat_courses_used"]
 p120 = a.plan_next_year(set(), ["PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"], "EB011", 2026,
                         attempted={"PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"})
 assert p120["s1_credits"] <= 60 and p120["s2_credits"] <= 60

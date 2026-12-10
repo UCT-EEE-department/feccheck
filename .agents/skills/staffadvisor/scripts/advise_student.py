@@ -2169,9 +2169,9 @@ def student_condition_check(condition: Dict[str, Any], audit: Dict[str, Any], st
                                      + (f", so you can fail at most {spare:.0f} credits and still meet the condition." if spare > 0.5
                                         else ", so you need to pass every course in the plan.")})
     if lim["pace"] > 0:
-        if lim["raised"] and not caps_from_letter:
-            msgs.append({"level": "info",
-                         "text": f"Limits raised to {max_year:.0f} a year and {max_sem:.0f} a semester: you need about {lim['pace']:.0f} credits a year to finish within {lim['limit']}."})
+        if lim["out_of_reach"]:
+            msgs.append({"level": "warn",
+                         "text": f"Finishing within {lim['limit']} would need about {lim['pace']:.0f} credits a year, more than the {lim['max_year']:.0f} allowed. Talk to your convener about your time limit."})
         if caps_from_letter and max_year + 0.5 < lim["pace"]:
             msgs.append({"level": "warn",
                          "text": f"Your condition allows {max_year:.0f} credits a year, but finishing within {lim['limit']} needs about {lim['pace']:.0f}. Ask your convener how this affects your time limit."})
@@ -2561,10 +2561,9 @@ GUIDE_MAX_SEM_CREDITS = 60
 
 def np1_limits(need: float, rem_np1: int, rem_np2: int,
                base_year: float = GUIDE_MAX_YEAR_CREDITS, base_sem: float = GUIDE_MAX_SEM_CREDITS) -> Dict[str, Any]:
-    """Credit limits that still let the student finish within N+1 (Robyn, 10 Dec 2026).
-    The Department's guideline (120 a year, 60 a semester) is the base. Where finishing by
-    N+1 needs a faster pace, the yearly limit rises to that pace and the semester limit to
-    half of it. Past N+1, the N+2 pace is used instead."""
+    """Credit limits and the pace needed to finish within N+1 (Robyn, 10 Dec 2026).
+    The limits stay at the Department's guideline (120 a year, 60 a semester); the pace is
+    reported so a plan that falls short of N+1 can be flagged. Past N+1, the N+2 pace is used."""
     if rem_np1 > 0:
         years, limit = rem_np1, "N+1"
     elif rem_np2 > 0:
@@ -2572,8 +2571,9 @@ def np1_limits(need: float, rem_np1: int, rem_np2: int,
     else:
         years, limit = 1, "past N+2"
     pace = float(np.ceil(max(0.0, need) / years)) if need > 0 else 0.0
-    # Never above 160 a year: the student planner's own overload line (HoD concession above it)
-    max_year = min(max(float(base_year), pace), max(float(base_year), 160.0))
+    # Robyn, 10 Dec 2026: cap at 120 a year. The limits never rise above the guideline; a
+    # student who would need more to finish within N+1 is flagged instead.
+    max_year = float(base_year)
     max_sem = max(float(base_sem), float(np.ceil(max_year / 2.0)))
     return {"max_year": max_year, "max_sem": max_sem, "pace": pace, "years": years, "limit": limit,
             "raised": max_year > float(base_year), "out_of_reach": pace > max_year}

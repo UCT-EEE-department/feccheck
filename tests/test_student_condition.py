@@ -43,11 +43,9 @@ print("student condition OK")
 
 # --- N+1 pace (Robyn, 10 Dec 2026): limits rise to the pace, never above 160 ---
 l = a.np1_limits(140, 1, 2)
-assert l["max_year"] == 140 and l["max_sem"] == 70 and l["raised"]
-l = a.np1_limits(300, 1, 2)
-assert l["max_year"] == 160 and l["out_of_reach"]
+assert l["max_year"] == 120 and l["max_sem"] == 60 and not l["raised"] and l["out_of_reach"] and l["pace"] == 140
 l = a.np1_limits(200, 3, 4)
-assert l["max_year"] == 120 and l["max_sem"] == 60 and not l["raised"]
+assert l["max_year"] == 120 and l["max_sem"] == 60 and not l["out_of_reach"]
 # ASPECT first-year student: plenty of time, guideline limits stand
 asp = json.loads(a.run_student_planner_audit(json.dumps({
     "program": "EB811", "first_eee_reg": 2026, "current_year": 2026, "gpa": 60,
