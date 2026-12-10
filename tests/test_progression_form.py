@@ -78,6 +78,65 @@ z = zipfile.ZipFile(io.BytesIO(x))
 assert not any(b"ABCDEF" in z.read(n) or b"DOE" in z.read(n) for n in z.namelist()), "identifier leaked"
 print("OK stats")
 
+# --- Students coded RACC last year, by this year's code (Robyn, 10 Dec 2026) ---
+assert tri["ABCDEF001"]["form_basis"]["codes_by_year"] == {"2025": "CONT"}, tri["ABCDEF001"]["form_basis"]["codes_by_year"]
+assert tri["ABCDEF002"]["form_basis"]["codes_by_year"] == {}
+_rc = crs.replace("2025,R,EB011,BSc Eng in Mechatronics,First Year,CONT,", "2025,R,EB011,BSc Eng in Mechatronics,First Year,RACC,")
+assert _rc != crs
+_rt = json.loads(a.run_browser_cohort_triage(_rc, "eoy-exam", ""))["by_id"]
+assert _rt["ABCDEF001"]["form_basis"]["codes_by_year"] == {"2025": "RACC"}
+def _stats_wb(rows_):
+    return openpyxl.load_workbook(io.BytesIO(base64.b64decode(a.generate_department_stats_base64(json.dumps({"rows": rows_, "year": 2026})))))
+def _headline(wb_, label):
+    for r_ in wb_["Headlines"].iter_rows(values_only=True):
+        if r_[0] == label:
+            return r_[-1]
+    raise AssertionError(label)
+# With your decision CONT for the RACC student
+_rows = [{"program": v["program"], "decision": ("CONT" if k == "ABCDEF001" else ""), "triage": v} for k, v in _rt.items()]
+_st = a.department_stats(_rows)
+_fl = _st["follow"]
+assert _fl["year"] == 2026 and _fl["last_year"] == 2025, _fl
+assert _fl["total"] == {"EB011": 1, "TOTAL": 1} and _fl["from"] == {"RACC": {"EB011": 1, "TOTAL": 1}}, _fl
+assert _fl["now"] == {"CONT": {"EB011": 1, "TOTAL": 1}} and _fl["decided"]["TOTAL"] == 1, _fl
+_wb = _stats_wb(_rows)
+assert _wb.sheetnames == ["Standing", "Headlines", "Levels", "RACC last year", "Notes"], _wb.sheetnames
+_ws = _wb["RACC last year"]
+assert _ws["A2"].value == "1 student in this CRS was coded RACC or LRCC for 2025 (RACC 1). This student is CONT for 2026.", _ws["A2"].value
+assert _ws["A3"].value == "Code for 2026: your decision on the FEC page.", _ws["A3"].value
+_tab = [r_ for r_ in _ws.iter_rows(values_only=True) if r_[0]]
+assert ("CONT", 1, 1) in _tab and ("Total", 1, 1) in _tab and ("RACC", 1, 1) in _tab, _tab
+assert _headline(_wb, "Coded RACC or LRCC on the CRS for last year (2025)") == 1
+assert _headline(_wb, "  of whom CONT this year (2026)") == 1
+# With no decision: FECCheck's code (the 2025 RACC is a strike, so the shortfall is RENN)
+_pc = _rt["ABCDEF001"]["lenses"]["eoy_exam"]["pc"]
+assert _pc != "CONT", _pc
+_rows0 = [{"program": v["program"], "decision": "", "triage": v} for v in _rt.values()]
+_ws0 = _stats_wb(_rows0)["RACC last year"]
+assert _ws0["A2"].value.endswith(f"This student is {_pc} for 2026, not CONT."), _ws0["A2"].value
+assert "no decision recorded" in _ws0["A3"].value
+assert _headline(_ws0.parent, "  of whom CONT this year (2026)") == 0
+# Nobody coded RACC last year
+assert _stats_wb(rows)["RACC last year"]["A2"].value == "No student in this CRS was coded RACC or LRCC for 2025."
+# Several students, both codes, two programmes (made-up triage stubs)
+def _stub(prog, prev, pc, dec=""):
+    return {"program": prog, "decision": dec,
+            "triage": {"lenses": {"eoy_exam": {"pc": pc}}, "form_basis": {"cyear": 2026, "codes_by_year": {"2025": prev}}}}
+_many = [_stub("EB011", "RACC", "CONT"), _stub("EB811", "LRCC", "FECR"), _stub("EB011", "RACC", "FECR", "CONT"),
+         _stub("EB011", "CONT", "CONT"), _stub("EB022", "FECR", "RENN")]
+_fm = a.department_stats(_many)["follow"]
+assert _fm["total"] == {"EB011": 2, "EB811": 1, "TOTAL": 3}, _fm
+assert _fm["now"]["CONT"] == {"EB011": 2, "TOTAL": 2} and _fm["now"]["FECR"] == {"EB811": 1, "TOTAL": 1}, _fm
+assert _fm["from"]["LRCC"]["TOTAL"] == 1 and _fm["decided"]["TOTAL"] == 1, _fm
+_wsm = _stats_wb(_many)["RACC last year"]
+assert _wsm["A2"].value == "3 students in this CRS were coded RACC or LRCC for 2025 (RACC 2, LRCC 1). 2 of them are CONT for 2026 (66.7%).", _wsm["A2"].value
+assert _wsm["A3"].value == "Code for 2026: your decision on the FEC page for 1, and FECCheck's code for the chosen FEC stage for the other 2.", _wsm["A3"].value
+_hd = [r_ for r_ in _wsm.iter_rows(values_only=True) if r_[0] == "Code for 2026"][0]
+assert list(_hd) == ["Code for 2026", "EB011", "EB811", "TOTAL"], _hd
+_z = zipfile.ZipFile(io.BytesIO(base64.b64decode(a.generate_department_stats_base64(json.dumps({"rows": _rows, "year": 2026})))))
+assert not any(b"ABCDEF" in _z.read(n) or b"DOE" in _z.read(n) for n in _z.namelist()), "identifier leaked"
+print("OK RACC last year")
+
 # --- Final-year project checks (made-up finalists, tests/fixtures/synthetic_finalists.csv) ---
 fin = json.loads(a.run_browser_cohort_triage(
     open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read(), "eoy-exam", ""))["by_id"]

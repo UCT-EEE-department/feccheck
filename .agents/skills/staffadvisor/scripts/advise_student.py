@@ -2726,6 +2726,20 @@ FORM_RENN_RISK_CODES = {"RENN", "SUPP", "FECP", "LECR", "LRCC", "LRNN", "LSUP", 
 FORM_QUAL_CODES = {"QUAL", "QUAS", "LQUA", "DJPQ", "DJQS", "POTA", "POTS"}
 
 
+def _codes_by_year(ystats_df: "pd.DataFrame") -> Dict[str, str]:
+    """{year: standing code} from the CRS year lines (the last non-blank code of each year)."""
+    out: Dict[str, str] = {}
+    try:
+        for _, r in ystats_df.iterrows():
+            code = str(r.get("pcode") or "").strip().upper()
+            yr = int(float(r.get("yr")))
+            if code and code not in ("NAN", "NONE"):
+                out[str(yr)] = code
+    except Exception:
+        pass
+    return out
+
+
 def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcres: Dict[str, Any]) -> Dict[str, Any]:
     """Compact facts from FECCheck that the progression form fields are built from."""
     pcs = cpcs["pcs_curr"]
@@ -2785,6 +2799,9 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
         "aspect": aspect,
         "eedur": int(pcs["eedur"]),
         "year_reached": year_reached,
+        # The standing code the CRS shows for each year (e.g. {"2025": "RACC"}), for the
+        # Department statistics' last-year-to-this-year counts. Codes only, no identifiers.
+        "codes_by_year": _codes_by_year(ystats_df),
         "yfdreg": int(pcs["yfdreg"]),
         "tfer": int(pcs["tfer"]),
         "totalcr": float(pcs["totalcr"]),
@@ -4000,9 +4017,19 @@ def _level_of(ayos: str) -> str:
     return m.group(0) if m else "?"
 
 
-def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam") -> Dict[str, Any]:
+# Last year's codes followed in the statistics (Robyn, 10 Dec 2026: of the students coded RACC
+# last year, how many are CONT this year). LRCC is RACC with a leave of absence.
+STATS_FOLLOW_CODES = ("RACC", "LRCC")
+
+
+def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam", year: Optional[int] = None) -> Dict[str, Any]:
     """Aggregate counts by programme. rows: [{program, decision, triage}] with no identifiers."""
     progs = list(STATS_PROGRAMMES)
+    if not year:
+        year = max([int(((r.get("triage") or {}).get("form_basis") or {}).get("cyear") or 0) for r in rows] or [0]) or None
+    last_year = str(int(year) - 1) if year else ""
+    follow: Dict[str, Any] = {"year": int(year) if year else None, "last_year": int(last_year) if last_year else None,
+                              "now": {}, "from": {}, "total": {}, "decided": {}, "no_history": 0}
     blank = lambda: {p: 0 for p in progs + ["TOTAL"]}
     out: Dict[str, Any] = {
         "students": blank(), "categories": {k: blank() for k, _ in STATS_CATEGORIES},
@@ -4041,6 +4068,17 @@ def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam") -> 
         cat = _stats_category(code)
         out["categories"][cat][prog] += 1
         out["categories"][cat]["TOTAL"] += 1
+        # Students coded RACC (or LRCC) on the CRS for last year: what they are this year
+        cby = basis.get("codes_by_year")
+        if cby is None:
+            follow["no_history"] += 1
+        prev = str((cby or {}).get(last_year) or "").strip().upper()
+        if prev in STATS_FOLLOW_CODES:
+            now = (code or "").strip().upper() or "NO CODE YET"
+            for d in (follow["total"], follow["from"].setdefault(prev, {}), follow["now"].setdefault(now, {}))\
+                     + ((follow["decided"],) if dec else ()):
+                d[prog] = d.get(prog, 0) + 1
+                d["TOTAL"] = d.get("TOTAL", 0) + 1
         if cat == "QUAL":
             hons = basis.get("hons_now") or basis.get("hons_after_supps") or tri.get("hons") or ""
             if hons == "FCH":
@@ -4062,6 +4100,7 @@ def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam") -> 
         out["levels"].setdefault(prog, {})
         out["levels"][prog][lvl] = out["levels"][prog].get(lvl, 0) + 1
     out["programmes"] = progs
+    out["follow"] = follow
     return out
 
 
@@ -4075,7 +4114,11 @@ def generate_department_stats_base64(payload_json: str) -> str:
 
     payload = json.loads(payload_json)
     lens_key = payload.get("lens_key", "eoy_exam")
-    st = department_stats(payload.get("rows", []), lens_key)
+    try:
+        _yr = int(payload.get("year") or 0) or None
+    except (TypeError, ValueError):
+        _yr = None
+    st = department_stats(payload.get("rows", []), lens_key, _yr)
     progs = [p for p in st["programmes"] if st["students"].get(p, 0) > 0]
     cols = progs + ["TOTAL"]
     wb = openpyxl.Workbook()
@@ -4125,6 +4168,7 @@ def generate_department_stats_base64(payload_json: str) -> str:
     ws.add_chart(chart, f"A{ws.max_row + 3}")
 
     # Sheet 2: headline figures (sections 1 to 3)
+    fl = st["follow"]
     ws2 = wb.create_sheet("Headlines")
     header(ws2, ["Measure"] + cols)
     reg, pas = st["cr_registered"], st["cr_passed"]
@@ -4144,6 +4188,10 @@ def generate_department_stats_base64(payload_json: str) -> str:
         ("Students with supplementary or deferred examinations pending", st["supps_pending"]),
         ("Possible Additional Assessment candidates (FECCheck)", st["aa_candidates"]),
         ("Students at or beyond N+1 years with credits outstanding (FECCheck year count)", st["at_or_past_np1"]),
+        (f"Coded RACC or LRCC on the CRS for last year ({fl['last_year'] or 'last year'})",
+         {p: fl["total"].get(p, 0) for p in cols}),
+        (f"  of whom CONT this year ({fl['year'] or 'this year'})",
+         {p: fl["now"].get("CONT", {}).get(p, 0) for p in cols}),
         ("Students with a convener decision recorded on the FEC page", st["decided_by_convener"]),
         ("Students not yet processed (counted as Other)", st["not_processed"]),
     ]
@@ -4162,14 +4210,68 @@ def generate_department_stats_base64(payload_json: str) -> str:
         ws3.append([f"{p} {STATS_PROG_NAMES.get(p, '')}".strip()] + [d.get(l, 0) for l in levels] + [sum(d.values())])
     ws3.column_dimensions["A"].width = 40
 
+    # Sheet 4: students coded RACC (or LRCC) last year, by this year's code (Robyn, 10 Dec 2026)
+    ws4 = wb.create_sheet("RACC last year")
+    ly, ty = fl["last_year"] or "last year", fl["year"] or "this year"
+    tot = fl["total"].get("TOTAL", 0)
+    ws4.append([f"Students coded RACC or LRCC on the CRS for {ly}: their code for {ty}"])
+    ws4.cell(row=1, column=1).font = Font(name="Montserrat", size=12, bold=True)
+    n_cont = fl["now"].get("CONT", {}).get("TOTAL", 0)
+    n_dec = fl["decided"].get("TOTAL", 0)
+    split = ", ".join(f"{c} {fl['from'][c].get('TOTAL', 0)}" for c in STATS_FOLLOW_CODES if c in fl["from"])
+    if not tot:
+        ws4.append([f"No student in this CRS was coded RACC or LRCC for {ly}."])
+    elif tot == 1:
+        now1 = next(iter(fl["now"]), "")
+        if n_cont:
+            now_s = f"This student is CONT for {ty}."
+        elif now1 in ("", "NO CODE YET"):
+            now_s = f"This student has no code for {ty} yet."
+        else:
+            now_s = f"This student is {now1} for {ty}, not CONT."
+        ws4.append([f"1 student in this CRS was coded RACC or LRCC for {ly} ({split}). {now_s}"])
+        ws4.append([f"Code for {ty}: " + ("your decision on the FEC page." if n_dec else
+                    "FECCheck's code for the chosen FEC stage (no decision recorded on the FEC page yet).")])
+    else:
+        p_ = pct(n_cont, tot)
+        cont_s = (f"None of them is CONT for {ty}." if not n_cont else
+                  f"{n_cont} of them {'is' if n_cont == 1 else 'are'} CONT for {ty} ({p_:g}%).")
+        ws4.append([f"{tot} students in this CRS were coded RACC or LRCC for {ly} ({split}). {cont_s}"])
+        if n_dec == tot:
+            src = f"your decision on the FEC page for all {tot}."
+        elif not n_dec:
+            src = f"FECCheck's code for the chosen FEC stage for all {tot} (no decisions recorded on the FEC page yet)."
+        else:
+            src = (f"your decision on the FEC page for {n_dec}, and FECCheck's code for the chosen FEC stage "
+                   f"for the other {tot - n_dec}.")
+        ws4.append([f"Code for {ty}: {src}"])
+    ws4.append([])
+    fprogs = [p for p in progs if fl["total"].get(p, 0) > 0]
+    fcols = fprogs + ["TOTAL"]
+    header(ws4, [f"Code for {ty}"] + fcols)
+    for c in sorted(fl["now"], key=lambda c: (c != "CONT", c != "QUAL", c)):
+        ws4.append([c] + [fl["now"][c].get(p, 0) for p in fcols])
+    ws4.append(["Total"] + [fl["total"].get(p, 0) for p in fcols])
+    for c in ws4[ws4.max_row]:
+        c.font = bold
+    ws4.append([])
+    header(ws4, [f"Code for {ly}"] + fcols)
+    for c in STATS_FOLLOW_CODES:
+        if c in fl["from"]:
+            ws4.append([c] + [fl["from"][c].get(p, 0) for p in fcols])
+    ws4.column_dimensions["A"].width = 62
+    for i in range(2, len(fcols) + 2):
+        ws4.column_dimensions[ox_col_letter(i)].width = 11
+
     notes = wb.create_sheet("Notes")
     for line in [
         "Department statistics from the FEC page (local copy of Fred Nicolls's feccheck). Counts only: no names or student numbers are in this workbook.",
-        "Every EEE student in the loaded CRS is counted, whatever filter was on the page. Students not yet processed are counted under Other. Press Process All first.",
+        "Every EEE student in the loaded CRS is counted, whatever filter was on the page. The button first checks any student the page has not processed yet, so Process All is not needed. A student it cannot check is counted under Other.",
         "Standing: your decision where you made one on the FEC page, otherwise FECCheck's code for the chosen FEC stage. Combined ODR codes (DJ..) are counted with their academic code. L codes (LCNT, LECR, LRCC, LRNN) are counted as leave of absence.",
         "Credits: registered credits for the latest year on the CRS, leaving out courses cancelled by a leave of absence and 0-credit practical training. Passed credits as FECCheck counts them (50 or more, PA, UP, 50C), before supplementary and deferred results.",
         "N+1: FECCheck counts EEE years from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 but never changes a code because of it.",
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction applies only to BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3).",
+        "RACC last year: students whose CRS year line for last year shows RACC (the RAC's concession to continue in the same faculty and programme, UCT Glossary of Higher Education Planning Terms) or LRCC (FECCheck's leave-of-absence form of RACC), counted by their code for this year: your decision where you made one on the FEC page, otherwise FECCheck's code for the chosen FEC stage. Only students in this CRS are counted, so a student coded RACC last year who is not registered this year is not included.",
         "Postgraduate figures are not in the CRS undergraduate export and are not covered.",
     ]:
         notes.append([line])
