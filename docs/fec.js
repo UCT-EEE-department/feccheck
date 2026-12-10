@@ -503,6 +503,8 @@ function updateExportBtnLabel() {
   btn.disabled = parsedStudents.length === 0 || !pyodideReady;
   const pf = document.getElementById("progFormBtn");
   if (pf) pf.disabled = btn.disabled;
+  const il = document.getElementById("idListBtn");
+  if (il) il.disabled = !(pyodideReady && parsedStudents.length);
   const ds = document.getElementById("deptStatsBtn");
   if (ds) ds.disabled = btn.disabled;
 }
@@ -817,6 +819,81 @@ async function exportProgressionForm() {
   }
 }
 
+// Progression form for a list of students (local addition, 10 Dec 2026): upload or paste
+// campus IDs or employee IDs; the .xlsx has the Faculty form's headings, one row per ID.
+async function readIdListFile(file) {
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  if (ext === "xlsx" || ext === "xlsm") {
+    if (!openpyxlLoaded) await ensureOpenpyxl();
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    pyodide.globals.set("_js_idl_b64", btoa(bin));
+    return JSON.parse(await pyodide.runPythonAsync(`advise_student.read_id_list_xlsx_base64(_js_idl_b64)`));
+  }
+  pyodide.globals.set("_js_idl_txt", await file.text());
+  return JSON.parse(await pyodide.runPythonAsync(`import json as _j; _j.dumps(advise_student.read_id_list(_js_idl_txt))`));
+}
+
+async function onIdListFile(ev) {
+  const f = ev.target.files && ev.target.files[0];
+  ev.target.value = "";
+  if (!f || !pyodideReady) return;
+  try {
+    await exportFormForIds(await readIdListFile(f), f.name);
+  } catch (err) {
+    console.error(err);
+    showFecError("Could not read the ID list: " + err.message);
+  }
+}
+
+async function exportFormForPastedIds() {
+  if (!pyodideReady) return;
+  pyodide.globals.set("_js_idl_txt", document.getElementById("idListPaste").value || "");
+  const ids = JSON.parse(await pyodide.runPythonAsync(`import json as _j; _j.dumps(advise_student.read_id_list(_js_idl_txt))`));
+  await exportFormForIds(ids, "pasted list");
+}
+
+async function exportFormForIds(ids, label) {
+  const status = document.getElementById("idListStatus");
+  if (!parsedStudents.length) { showFecError("Load the CRS first."); return; }
+  if (!ids.length) { status.textContent = `No campus IDs or employee numbers found in ${label}.`; return; }
+  const want = new Set(ids);
+  const targets = parsedStudents.filter((s) => want.has(s.campusId) || (s.emplId && want.has(String(s.emplId).toUpperCase())));
+  const missing = targets.filter((s) => !triageById[s.campusId] || !triageById[s.campusId].lenses || !triageById[s.campusId].form_basis);
+  const CHUNK = 25;
+  for (let start = 0; start < missing.length; start += CHUNK) {
+    status.textContent = `Working out form fields (${Math.min(start + CHUNK, missing.length)}/${missing.length})…`;
+    await new Promise((r) => setTimeout(r, 15));
+    const slice = missing.slice(start, start + CHUNK);
+    pyodide.globals.set("_js_pf_crs", slice.map((s) => s.rawBlock).join("\n"));
+    pyodide.globals.set("_js_pf_deltas", JSON.stringify(activeDeltaState.entries || []));
+    const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_pf_crs, "eoy-exam", _js_pf_deltas)`));
+    triageById = { ...triageById, ...(res.by_id || {}) };
+  }
+  if (missing.length) await saveTriageToIdb(currentCrsCacheKey, triageById);
+  if (!openpyxlLoaded) { status.textContent = "Loading Excel writer…"; await ensureOpenpyxl(); }
+  const rows = targets.map((s) => {
+    const conv = getStudentConvenorEntry(s.campusId);
+    const d = (conv.decision || "").toUpperCase();
+    return { campusId: s.campusId, emplId: s.emplId || "", seq: s.crsSeq, name: s.name, program: s.program,
+             decision: d === "AGREE" ? "" : d, confirmed: d === "AGREE", triage: triageById[s.campusId] || {} };
+  });
+  pyodide.globals.set("_js_ff_payload", JSON.stringify({ lens_key: activeLens, ids, rows }));
+  const b64 = await pyodide.runPythonAsync(`advise_student.generate_faculty_form_base64(_js_ff_payload)`);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `EEE_Progression_Form_list_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  a.click();
+  URL.revokeObjectURL(url);
+  const notFound = ids.length - new Set(rows.flatMap((r) => [r.campusId, String(r.emplId).toUpperCase()]).filter((x) => want.has(x))).size;
+  status.textContent = `${ids.length} IDs read, ${rows.length} students found${notFound > 0 ? `, ${notFound} not in the CRS (marked NOT IN CRS in the sheet)` : ""}.`;
+}
+
 // Department statistics for the HoD report (counts only; no names or student numbers leave the page)
 async function exportDepartmentStats() {
   if (!pyodideReady || !parsedStudents.length) return;
@@ -964,7 +1041,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210ga3";
+    const v = "?v=20261210ids";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -1067,6 +1144,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
       current = {
         name: cidIdx === 1 ? (row[0] || "").trim() : `${(row[0] || "").trim()}, ${(row[1] || "").trim()}`,
         campusId: (row[cidIdx] || "").trim().toUpperCase(),
+        emplId: (row[cidIdx + 1] || "").trim(),
         program: (row[cidIdx + 2] || "").trim().toUpperCase(),
         statusTag: (row[cidIdx + 8] || "").trim(),
         crsSeq: Number.isFinite(rawSeq) ? rawSeq : null,
@@ -1140,6 +1218,7 @@ async function indexCrsForFec(rawText, fileName, lastModifiedMs) {
     .map((s) => ({
       name: s.name,
       campusId: s.campusId,
+      emplId: s.emplId || "",
       program: s.program,
       crsSeq: s.crsSeq ?? s.crsOrder,
       crsOrder: s.crsOrder,

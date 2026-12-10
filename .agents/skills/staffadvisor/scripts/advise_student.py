@@ -3323,6 +3323,121 @@ def generate_progression_form_base64(payload_json: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Progression form for a list of students (local addition, 10 Dec 2026).
+# The convener uploads a list of campus IDs or employee IDs; the sheet has the
+# Faculty form's own headings, in this order, one row per listed student.
+# ---------------------------------------------------------------------------
+FACULTY_FORM_HEADERS = [
+    "Progression Code", "Seq #", "Campus ID", "Empl ID", "Name", "Prgrm",
+    "HONS Y/N", "FCH Y/N", "Distinction Y/N", "FECC or FECR concession text ",
+    "Finalist Yes//No ", "N+1 information when the RENN decision is made \n",
+    "N+2 information when the RENN decision is made \n",
+]
+_FORM_FIELD_FOR = {
+    "HONS Y/N": "HONS Y/N", "FCH Y/N": "FCH Y/N", "Distinction Y/N": "Distinction Y/N",
+    "FECC or FECR concession text ": "FECC or FECR concession text",
+    "Finalist Yes//No ": "Finalist Yes/No",
+    "N+1 information when the RENN decision is made \n": "N+1 information when the RENN decision is made",
+    "N+2 information when the RENN decision is made \n": "N+2 information when the RENN decision is made",
+}
+_ID_TOKEN = re.compile(r"\b([A-Za-z]{6}[0-9]{3}|[0-9]{7,10})\b")
+
+
+def read_id_list(text: str) -> List[str]:
+    """Campus IDs (ABCDEF001) and employee IDs (7 to 10 digits) in the order given, no repeats."""
+    out: List[str] = []
+    for tok in _ID_TOKEN.findall(text or ""):
+        t = tok.upper()
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def read_id_list_xlsx_base64(b64: str) -> str:
+    """Every cell of an uploaded .xlsx/.xlsm, joined, for read_id_list (runs in the browser)."""
+    import base64
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(b64)), read_only=True, data_only=True)
+    parts = []
+    for ws in wb.worksheets:
+        for row in ws.iter_rows(values_only=True):
+            for v in row:
+                if v is None:
+                    continue
+                if isinstance(v, float) and v.is_integer():
+                    v = int(v)
+                parts.append(str(v))
+    return json.dumps(read_id_list(" ".join(parts)))
+
+
+def generate_faculty_form_base64(payload_json: str) -> str:
+    """payload: {"lens_key", "ids": [...], "rows": [{campusId, emplId, seq, name, program,
+    decision, confirmed, triage}]}. One row per listed ID, in the list's order."""
+    import base64
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter as ox_col_letter
+
+    payload = json.loads(payload_json)
+    lens_key = payload.get("lens_key", "eoy_exam")
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for r in payload.get("rows", []):
+        for k in (r.get("campusId"), r.get("emplId")):
+            if k:
+                by_id[str(k).strip().upper()] = r
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Progression_Form"
+    ws.append(FACULTY_FORM_HEADERS)
+    fill = PatternFill("solid", fgColor="003B5C")
+    for i, _ in enumerate(FACULTY_FORM_HEADERS, start=1):
+        c = ws.cell(row=1, column=i)
+        c.font = Font(bold=True, color="FFFFFF", name="Montserrat", size=10)
+        c.fill = fill
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+    not_found = []
+    for ident in payload.get("ids", []):
+        key = str(ident).strip().upper()
+        r = by_id.get(key)
+        if not r:
+            not_found.append(key)
+            is_campus = bool(re.match(r"^[A-Z]{6}[0-9]{3}$", key))
+            ws.append(["NOT IN CRS", "", key if is_campus else "", "" if is_campus else key, "", ""]
+                      + [""] * (len(FACULTY_FORM_HEADERS) - 6))
+            continue
+        tri = r.get("triage") or {}
+        basis = tri.get("form_basis") or {}
+        lens_pc = ((tri.get("lenses") or {}).get(lens_key) or {}).get("pc") or tri.get("pc") or ""
+        decision = (r.get("decision") or "").strip().upper()
+        code = decision or lens_pc
+        fields = progression_form_fields(basis, code) if basis else {}
+        seq = r.get("seq")
+        ws.append([code, int(seq) if isinstance(seq, (int, float)) and seq == seq else (seq or ""),
+                   r.get("campusId", ""), r.get("emplId", ""), r.get("name", ""), r.get("program", "")]
+                  + [fields.get(_FORM_FIELD_FOR[h], "") for h in FACULTY_FORM_HEADERS[6:]])
+    widths = [11, 7, 12, 11, 26, 8, 8, 8, 10, 60, 9, 60, 60]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[ox_col_letter(i)].width = w
+    for row in ws.iter_rows(min_row=2):
+        for c in row:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            c.font = Font(name="Montserrat", size=10)
+    ws.freeze_panes = "F2"
+    notes = wb.create_sheet("Notes")
+    for line in [
+        "DRAFT. One row per ID in your list, in the list's order. Check every row before it goes on the form.",
+        "Progression Code: your decision on the FEC page where you made one, otherwise FECCheck's code for the active FEC stage.",
+        "Seq #: the sequence number from the CRS. Concession and N+1/N+2 texts are drafts, as in the full progression form export.",
+        f"Not found in the CRS (or not an active EEE student): {', '.join(not_found) if not_found else 'none'}.",
+    ]:
+        notes.append([line])
+    notes.column_dimensions["A"].width = 140
+    buf = io.BytesIO()
+    wb.save(buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+# ---------------------------------------------------------------------------
 # Department statistics for the HoD report to the FEC (counts only, no names or numbers).
 # Local addition, 9 Dec 2026.
 # ---------------------------------------------------------------------------

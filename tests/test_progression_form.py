@@ -119,3 +119,21 @@ assert "seven registered years (N+2)" in a._limit_text(y, 1)
 assert a._limit_text(y, 2).startswith("Yes on current results.")
 assert "EEE4022S" in a.progression_form_fields(ab, "FECR")["FECC or FECR concession text"]
 print("absent project OK")
+
+# Faculty form for a list of IDs (made-up students only)
+import re as _re
+crs3 = open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read()
+tri3 = json.loads(a.run_browser_cohort_triage(crs3, "eoy-exam", ""))["by_id"]
+ids = a.read_id_list("finalb002\n9000001, NOBODY999")
+assert ids == ["FINALB002", "9000001", "NOBODY999"], ids
+rows = [{"campusId": k, "emplId": "9000001" if k == "FINALA001" else "", "seq": 3, "name": v["name"],
+         "program": v["program"], "decision": "", "triage": v} for k, v in tri3.items()]
+x = a.generate_faculty_form_base64(json.dumps({"lens_key": "eoy_exam", "ids": ids, "rows": rows}))
+wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
+ws = wb["Progression_Form"]
+hdr = [c.value for c in ws[1]]
+assert hdr[:6] == ["Progression Code", "Seq #", "Campus ID", "Empl ID", "Name", "Prgrm"] and hdr[-1].startswith("N+2 information") and len(hdr) == 13, hdr
+vals = [[c.value for c in r] for r in ws.iter_rows(min_row=2)]
+assert [v[2] for v in vals] == ["FINALB002", "FINALA001", "NOBODY999"] and vals[2][0] == "NOT IN CRS" and vals[1][0] == "QUAL", vals
+assert "NOBODY999" in wb["Notes"]["A4"].value
+print("OK faculty form list")
