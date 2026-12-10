@@ -35,11 +35,20 @@ assert a.concession_condition(b2a, "FECR") == ("In 2027, pass at least 96 credit
     "Register for no more than 120 credits for the year and no more than 60 credits in either semester. "
     "Register for outstanding courses from the lowest curriculum year first."), a.concession_condition(b2a, "FECR")
 assert "Semester 2: CSC1016S (18 credits)" in a.concession_instruction(b2, "FECR")
-# Fewer credits open than the 112 target: the courses are named by semester
+# More credits left than the 112 target (Robyn, 10 Dec 2026): the general wording, even though only
+# 88 credits can be planned; the plan text says it falls short of the target
 c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
 cc1 = a.concession_condition(tri["ABCDEF001"]["form_basis"], "FECR")
-assert cc1.startswith("In 2027, pass EEE3088F (8 credits)") and "in Semester 1, and EEE2044S (16 credits)" in cc1 and "(88 credits in all)" in cc1, cc1
-assert cc1 in c and "not eligible to continue (RENN)" in c and "\u2014" not in c and "no more than" not in cc1
+assert cc1.startswith("In 2027, pass at least 112 credits from courses that count towards your degree.") and "EEE3088F" not in cc1, cc1
+assert cc1 in c and "not eligible to continue (RENN)" in c and "\u2014" not in c
+assert ("That is 88 credits, 24 fewer than the 112 the condition asks for, because no more of your outstanding courses can be "
+        "planned for 2027") in c and "agree how to reach 112." in c and "If you pass fewer than 112 credits in 2027" in c, c
+# At or below the target the courses are named: the same student with only the planned courses left
+_p1 = tri["ABCDEF001"]["form_basis"]["plan_next_year"]
+_b1n = dict(tri["ABCDEF001"]["form_basis"], cmissing=list(_p1["S1"]) + list(_p1["S2"]),
+            totalcr=float(tri["ABCDEF001"]["form_basis"]["rcurcr"]) - _p1["credits"])
+_c1n = a.concession_condition(_b1n, "FECR")
+assert _c1n.startswith("In 2027, pass EEE3088F (8 credits)") and "in Semester 1, and EEE2044S (16 credits)" in _c1n and "no more than" not in _c1n, _c1n
 pl = tri["ABCDEF001"]["form_basis"]["plan_next_year"]
 assert pl["s1_credits"] <= pl["max_sem"] and pl["s2_credits"] <= pl["max_sem"] and pl["credits"] <= pl["max_year"]
 assert "EEE4022F" not in pl["S1"] + pl["S2"]
@@ -162,8 +171,12 @@ assert a.concession_condition(_b2, "FECR").endswith("year first. Also complete y
 _b1 = tri["ABCDEF001"]["form_basis"]
 assert _b1["year_reached"] == 2, _b1["year_reached"]
 _c1 = a.concession_condition(_b1, "FECR")
-assert "(88 credits in all). Also complete your vacation work (EEE1000X)." in _c1 and "EEE3000X" not in _c1, _c1
-_i1 = a.concession_instruction(_b1, "FECR")
+assert _c1.endswith("year first. Also complete your vacation work (EEE1000X).") and "EEE3000X" not in _c1, _c1
+# Named courses (credits left at or below the target): the reminder follows the plan sentence, and the RENN
+# warning is about the courses only
+_c1n = a.concession_condition(dict(_b1n, cmissing=_b1n["cmissing"] + ["EEE1000X"]), "FECR")
+assert "(88 credits in all). Also complete your vacation work (EEE1000X)." in _c1n, _c1n
+_i1 = a.concession_instruction(dict(_b1n, cmissing=_b1n["cmissing"] + ["EEE1000X"]), "FECR")
 assert "If you do not pass them, the FEC can decide" in _i1 and "complete all of these" not in _i1, _i1
 assert "complete your vacation work (EEE1000X and EEE3000X)." in a.concession_condition(dict(_b1, year_reached=3), "FECR")
 _asp = dict(_b1, program="EB811", aspect=True)
@@ -232,19 +245,29 @@ pf_ = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], [], allow_named_clash=True, fi
 assert pf_["S1"] == ["EEE3091F", "EEE3092F", "EEE4118F", "EEE4119F", "HUB4049F"] and pf_["S2"] == ["EEE4022S"], pf_
 assert not pf_["deferred"] and not pf_["elective_shortfall"] and pf_["approvals"] == [{"kind": "sem_cap", "sem": 1, "credits": 80.0, "cap": 128 // 2}], pf_
 _fb = dict(_cb, plan_next_year=pf_, cmissing=list(pf_["S1"]) + list(pf_["S2"]), totalcr=float(_cb["rcurcr"]) - pf_["credits"])
+# 120 credits left, more than the 112 target: the condition is the general wording (Robyn, 10 Dec 2026), and the
+# plan text in the Working sheet carries the plan with the clash and the heavier semester to approve
 _ft = a.concession_condition(_fb, "FECR")
-assert _ft.endswith("(Wednesday 10:00 to 12:00), so you need the programme convener's approval to take them together. "
-                    "Semester 1 then has 80 credits, more than the Department's guideline of 64 a semester, so you need the "
-                    "programme convener's approval."), _ft
+assert _ft.startswith("In 2027, pass at least 112 credits") and "HUB4049F" not in _ft, _ft
+_fi = a.concession_instruction(_fb, "FECR")
+assert ("Semester 1 then has 80 credits, more than the Department's guideline of 64 a semester, so you need the "
+        "programme convener's approval.") in _fi and "EEE4119F and EEE3091F have a lecture clash" in _fi, _fi
+# On the 576-credit curriculum the target is 116: 120 left is still more, so still the general wording
+_fb116 = dict(_fb, rcurcr=576, totalcr=576.0 - pf_["credits"])
+assert a._need_credits(_fb116)[0] == 120 and a.concession_condition(_fb116, "FECR").startswith("In 2027, pass at least 116")
+_fb104 = dict(_cc)   # 104 credits left, at or below the target: the courses are named, with the clash
+assert a.concession_condition(_fb104, "FECR").startswith("In 2027, pass EEE3091F (16 credits)")
 # The same student with EEE3000X not done (Robyn, 10 Dec 2026: the text must tell them to complete it)
 _fvt = a.concession_condition(dict(_fb, cmissing=_fb["cmissing"] + ["EEE3000X"]), "FECR")
+assert _fvt.endswith("year first. To graduate, you must also complete your vacation work (EEE3000X)."), _fvt
+_cvt = a.concession_condition(dict(_cc, cmissing=_cc["cmissing"] + ["EEE3000X"]), "FECR")
 assert ("and EEE4022S (40 credits) in Semester 2. Also complete your vacation work (EEE3000X). EEE4119F and EEE3091F have a "
-        "lecture clash") in _fvt, _fvt
-# Without finish_one one elective is left over: the vacation work is still named, once due (fourth-year student)
+        "lecture clash") in _cvt, _cvt
+# One elective left over and more than the target left: the general wording, with the vacation work once due
 _nv = dict(_cb, plan_next_year=pn_, cmissing=list(pn_["S1"]) + list(pn_["S2"]) + ["HUB4049F", "EEE3000X"], year_reached=4,
            totalcr=float(_cb["rcurcr"]) - pn_["credits"] - 16)
 _nvt = a.concession_condition(_nv, "FECR")
-assert "in all). Also complete your vacation work (EEE3000X). You also still need 16 more elective credits" in _nvt, _nvt
+assert _nvt.endswith("year first. Also complete your vacation work (EEE3000X)."), _nvt
 pj_ = _plan(["EEE3094S", "EEE4022S"], ["EEE4117F", "EEE4118F", "EEE4114F"], finish_one=True)   # the project with a third-year course
 assert pj_["S2"] == ["EEE3094S", "EEE4022S"] and pj_["approvals"] == [{"kind": "fyp_core", "with": ["EEE3094S"]}], pj_
 assert "Taking EEE4022S in Semester 2 alongside EEE3094S needs the programme convener's approval." in a._clash_sentences(pj_)
