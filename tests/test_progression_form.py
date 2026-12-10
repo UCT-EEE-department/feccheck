@@ -25,10 +25,12 @@ assert wb["Working"]["G1"].value.startswith("SUPP, RENN")
 print("OK")
 # Yunus Abdul Gaffar's FECR wording (Robyn, 10 Dec 2026): four-year 128/64, ASPECT 120/60
 b2 = tri["ABCDEF002"]["form_basis"]
+# (a first-year student: EEE1000X is due after the first year, so it is named; Robyn, 10 Dec 2026)
 assert a.concession_condition(b2, "FECR") == ("In 2027, pass at least 112 credits from courses that count towards your degree. "
     "Register for no more than 128 credits for the year and no more than 64 credits in either semester. "
-    "Register for outstanding courses from the lowest curriculum year first."), a.concession_condition(b2, "FECR")
-b2a = dict(b2, aspect=True, rcurcr=576)
+    "Register for outstanding courses from the lowest curriculum year first. "
+    "Also complete your vacation work (EEE1000X)."), a.concession_condition(b2, "FECR")
+b2a = dict(b2, aspect=True, rcurcr=576, program="EB811")
 assert a.concession_condition(b2a, "FECR") == ("In 2027, pass at least 96 credits from courses that count towards your degree. "
     "Register for no more than 120 credits for the year and no more than 60 credits in either semester. "
     "Register for outstanding courses from the lowest curriculum year first."), a.concession_condition(b2a, "FECR")
@@ -152,8 +154,25 @@ assert "Also pass an approved complementary studies course (COMPSTUD) and comple
 only = dict(fin["FINALA001"]["form_basis"], cmissing=["EEE3000X"])
 assert a.concession_condition(only, "FECC") == "In 2027, complete your vacation work (EEE3000X)."
 assert "You still need 0 credits" not in a.concession_instruction(only, "FECC")
-# Not in the final year: Yunus's general wording, no vacation work sentence
-assert "vacation work" not in a.concession_condition(tri["ABCDEF002"]["form_basis"], "FECR")
+# Not in the final year (Robyn, 10 Dec 2026): vacation work is named once it is due, by the curriculum year
+# the student has reached (2026 Handbook core lists: EEE1000X year 1, EEE3000X year 3; ASPECT years 2 and 4)
+_b2 = tri["ABCDEF002"]["form_basis"]
+assert _b2["year_reached"] == 1 and "EEE3000X" in _b2["cmissing"] and "EEE1000X" in _b2["cmissing"]
+assert a.concession_condition(_b2, "FECR").endswith("year first. Also complete your vacation work (EEE1000X).")
+_b1 = tri["ABCDEF001"]["form_basis"]
+assert _b1["year_reached"] == 2, _b1["year_reached"]
+_c1 = a.concession_condition(_b1, "FECR")
+assert "(88 credits in all). Also complete your vacation work (EEE1000X)." in _c1 and "EEE3000X" not in _c1, _c1
+_i1 = a.concession_instruction(_b1, "FECR")
+assert "If you do not pass them, the FEC can decide" in _i1 and "complete all of these" not in _i1, _i1
+assert "complete your vacation work (EEE1000X and EEE3000X)." in a.concession_condition(dict(_b1, year_reached=3), "FECR")
+_asp = dict(_b1, program="EB811", aspect=True)
+assert "vacation work" not in a.concession_condition(dict(_asp, year_reached=1), "FECR")
+assert "(EEE1000X)." in a.concession_condition(dict(_asp, year_reached=3), "FECR")
+assert "(EEE1000X and EEE3000X)." in a.concession_condition(dict(_asp, year_reached=4), "FECR")
+assert "vacation work" not in a.concession_condition(dict(_b1, cmissing=[c for c in _b1["cmissing"] if c != "EEE1000X"]), "FECR")
+# Saved results from before this change have no year_reached: years in EEE stand in
+assert "(EEE1000X)." in a.concession_condition({k: v for k, v in _b1.items() if k != "year_reached"}, "FECR")
 # Final year with the general wording: the vacation work sentence is added
 _b = tri["ABCDEF002"]["form_basis"]; _pl = dict(_b["plan_next_year"], deferred=[], electives_still_needed=0)
 _g = dict(_b, plan_next_year=_pl, cmissing=list(_pl["S1"]) + list(_pl["S2"]) + ["EEE3000X"], totalcr=float(_b["rcurcr"]) - _pl["credits"])
@@ -207,6 +226,31 @@ assert a.concession_instruction(_cc, "FECR").count("have a lecture clash") == 1
 assert "have a lecture clash" in a.recommendation_text(_cc, "RENN")
 pn_ = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], [], allow_named_clash=True)   # no elective passed: 16 credits still short
 assert "EEE4119F" in pn_["S1"] and [e["kind"] for e in pn_["elective_shortfall"]] == ["credits"], pn_
+# Robyn, 10 Dec 2026: a student should not come back for a single course. In the FEC texts (finish_one) the one course
+# left goes into the year anyway, with what needs the convener's approval
+pf_ = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], [], allow_named_clash=True, finish_one=True)
+assert pf_["S1"] == ["EEE3091F", "EEE3092F", "EEE4118F", "EEE4119F", "HUB4049F"] and pf_["S2"] == ["EEE4022S"], pf_
+assert not pf_["deferred"] and not pf_["elective_shortfall"] and pf_["approvals"] == [{"kind": "sem_cap", "sem": 1, "credits": 80.0, "cap": 128 // 2}], pf_
+_fb = dict(_cb, plan_next_year=pf_, cmissing=list(pf_["S1"]) + list(pf_["S2"]), totalcr=float(_cb["rcurcr"]) - pf_["credits"])
+_ft = a.concession_condition(_fb, "FECR")
+assert _ft.endswith("(Wednesday 10:00 to 12:00), so you need the programme convener's approval to take them together. "
+                    "Semester 1 then has 80 credits, more than the Department's guideline of 64 a semester, so you need the "
+                    "programme convener's approval."), _ft
+# The same student with EEE3000X not done (Robyn, 10 Dec 2026: the text must tell them to complete it)
+_fvt = a.concession_condition(dict(_fb, cmissing=_fb["cmissing"] + ["EEE3000X"]), "FECR")
+assert ("and EEE4022S (40 credits) in Semester 2. Also complete your vacation work (EEE3000X). EEE4119F and EEE3091F have a "
+        "lecture clash") in _fvt, _fvt
+# Without finish_one one elective is left over: the vacation work is still named, once due (fourth-year student)
+_nv = dict(_cb, plan_next_year=pn_, cmissing=list(pn_["S1"]) + list(pn_["S2"]) + ["HUB4049F", "EEE3000X"], year_reached=4,
+           totalcr=float(_cb["rcurcr"]) - pn_["credits"] - 16)
+_nvt = a.concession_condition(_nv, "FECR")
+assert "in all). Also complete your vacation work (EEE3000X). You also still need 16 more elective credits" in _nvt, _nvt
+pj_ = _plan(["EEE3094S", "EEE4022S"], ["EEE4117F", "EEE4118F", "EEE4114F"], finish_one=True)   # the project with a third-year course
+assert pj_["S2"] == ["EEE3094S", "EEE4022S"] and pj_["approvals"] == [{"kind": "fyp_core", "with": ["EEE3094S"]}], pj_
+assert "Taking EEE4022S in Semester 2 alongside EEE3094S needs the programme convener's approval." in a._clash_sentences(pj_)
+assert _plan(["EEE3094S", "EEE4022S"], ["EEE4117F", "EEE4118F", "EEE4114F"])["deferred"][0]["course"] == "EEE4022S"   # strict: deferred
+pm_ = _plan(["EEE3088F", "EEE3090F", "EEE4022S"], [], allow_named_clash=True, finish_one=True)
+assert any(x.startswith("EEE4118F has a lecture clash with EEE3088F and EEE3090F on the 2027 timetable") for x in a._clash_sentences(pm_)), a._clash_sentences(pm_)
 # Third-year courses and the whole final year outstanding: one elective goes ahead of the final-year core so that
 # EEE4022S (40 credits) fits in Semester 2, instead of CML4607F and EEE4113F filling Semester 1
 pw_ = _plan(["EEE3091F", "EEE3092F"] + _fy, [])

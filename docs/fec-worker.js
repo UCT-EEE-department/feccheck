@@ -29,7 +29,7 @@ async function ensureWorkerPyodide() {
     await py.loadPackage(["numpy", "pandas"]);
     py.FS.mkdirTree("/app");
 
-    const v = "?v=20261210elec6";
+    const v = "?v=20261210elec7";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },

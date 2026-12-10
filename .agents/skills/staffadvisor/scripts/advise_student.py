@@ -2682,11 +2682,18 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
         lim = np1_limits(_need, _N + 1 - int(pcs["eedur"]), _N + 2 - int(pcs["eedur"]), *guide_limits(aspect))
         plan = plan_next_year(passed, list(pcs["cmissing"]), program, int(pcs["yfdreg"]),
                               max_year=int(lim["max_year"]), max_sem=int(lim["max_sem"]),
-                              attempted=attempted, rcurcr=int(pcs["rcurcr"]), allow_named_clash=True)
+                              attempted=attempted, rcurcr=int(pcs["rcurcr"]), allow_named_clash=True, finish_one=True)
         plan["np1"] = lim
     except Exception as exc:  # never let planning break the FEC page
         plan = {"error": str(exc)}
     srec_df = strec["srec"]
+    # Highest curriculum year the student has registered for, for when vacation work is due
+    try:
+        _yrs = [_curriculum_year(c, program) for c in set(srec_df["course"].astype(str).str.strip().str.upper())
+                if c not in ("EEE1000X", "EEE3000X", "COMPSTUD")] if not srec_df.empty else []
+        year_reached = max([y for y in _yrs if y < 9] or [0])
+    except Exception:
+        year_reached = None
     cy = srec_df[(srec_df["yt"] == cyear) & (srec_df["symbol"].astype(str).str.strip() != "LOA")
                  & (~srec_df["course"].isin(["EEE1000X", "EEE3000X"]))] if not srec_df.empty else srec_df
     cr_registered = float(pd.to_numeric(cy["crt"], errors="coerce").fillna(0).sum()) if not cy.empty else 0.0
@@ -2713,6 +2720,7 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
         "N": 5 if aspect else 4,
         "aspect": aspect,
         "eedur": int(pcs["eedur"]),
+        "year_reached": year_reached,
         "yfdreg": int(pcs["yfdreg"]),
         "tfer": int(pcs["tfer"]),
         "totalcr": float(pcs["totalcr"]),
@@ -2915,13 +2923,18 @@ def _prereqs_met(code: str, passed: Set[str]) -> bool:
 def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: int,
                    max_year: int = GUIDE_MAX_YEAR_CREDITS, max_sem: int = GUIDE_MAX_SEM_CREDITS,
                    attempted: Optional[Set[str]] = None, rcurcr: int = 560,
-                   allow_named_clash: bool = False) -> Dict[str, Any]:
+                   allow_named_clash: bool = False, finish_one: bool = False) -> Dict[str, Any]:
     """One-year registration for a student on conditions: outstanding courses, lowest
     curriculum year first, prerequisites met (a Semester 1 course in the plan counts for
     Semester 2), no lecture clash on the 2027 grid, within the credit caps. Never EEE4022F.
     allow_named_clash (FEC texts, Robyn's choice on 10 Dec 2026): when a required named
     elective (Mechatronics: two of EEE4117F, EEE4118F and EEE4119F) can only be fitted despite
-    a lecture clash, plan it anyway and flag the clash for the convener's approval."""
+    a lecture clash, plan it anyway and flag the clash for the convener's approval.
+    finish_one (FEC texts, Robyn 10 Dec 2026: a student should not come back for a single
+    course): when only one course would be left after the year, plan it in the year anyway if
+    its prerequisites are met, and flag what needs the convener's approval (a semester or year
+    over the guideline, the project with more than 32 other credits or with a first to third
+    year core course, a lecture clash)."""
     std = program[:2] + "0" + program[3:] if len(program) >= 5 else program
     wanted: List[str] = []
     for m in cmissing:
@@ -3142,22 +3155,26 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
             return f"lecture clash with {_join_and(others)} on the 2027 timetable"
         return why
 
-    elective_short: List[Dict[str, Any]] = []
-    elect_still = 0
-    for n_req, opts in ne_rules:
-        short = n_req - sum(1 for o in opts if _done(o) or _planned(o))
-        if short > 0:
-            elect_still += short
-            elective_short.append({"kind": "choice", "needed": short, "n_req": n_req, "of": opts,
-                                   "reasons": {o: _detail(o, elective_why.get(o, "")) for o in opts if not (_done(o) or _planned(o))}})
-    for cr_req, opts in ce_rules:
-        # Net of the named courses still owed, which count towards this total too
-        short_cr = (cr_req - sum(float(COURSE_CREDITS.get(o, 16)) for o in opts if _done(o) or _planned(o))
-                    - _named_future_cr(opts))
-        if short_cr > 0.5:
-            elect_still += int(np.ceil(short_cr / 16.0))
-            elective_short.append({"kind": "credits", "credits": short_cr, "cr_req": cr_req,
-                                   "of": [o for o in opts if (not offered or o in offered) and not (_done(o) or _planned(o))]})
+    def _shortfalls() -> Tuple[List[Dict[str, Any]], int]:
+        es: List[Dict[str, Any]] = []
+        n_still = 0
+        for n_req, opts in ne_rules:
+            short = n_req - sum(1 for o in opts if _done(o) or _planned(o))
+            if short > 0:
+                n_still += short
+                es.append({"kind": "choice", "needed": short, "n_req": n_req, "of": opts,
+                           "reasons": {o: _detail(o, elective_why.get(o, "")) for o in opts if not (_done(o) or _planned(o))}})
+        for cr_req, opts in ce_rules:
+            # Net of the named courses still owed, which count towards this total too
+            short_cr = (cr_req - sum(float(COURSE_CREDITS.get(o, 16)) for o in opts if _done(o) or _planned(o))
+                        - _named_future_cr(opts))
+            if short_cr > 0.5:
+                n_still += int(np.ceil(short_cr / 16.0))
+                es.append({"kind": "credits", "credits": short_cr, "cr_req": cr_req,
+                           "of": [o for o in opts if (not offered or o in offered) and not (_done(o) or _planned(o))]})
+        return es, n_still
+
+    elective_short, elect_still = _shortfalls()
     # Re-try deferred courses whose prerequisite is now planned in Semester 1
     still: List[Tuple[str, str]] = []
     for c, why in later:
@@ -3165,6 +3182,65 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
             w2 = try_add(c) if why == "prerequisites not yet met" else why
             if w2:
                 still.append((c, w2))
+
+    # One course left after the year: plan it now and flag what needs the convener's approval
+    approvals: List[Dict[str, Any]] = []
+
+    def _relaxed_flags(c: str) -> Optional[List[Dict[str, Any]]]:
+        sem = sem_of(c)
+        cr = float(COURSE_CREDITS.get(c, COURSE_CREDITS.get(c[:7], 16)))
+        if not _prereqs_met(c, set(passed) | (set(plan[1]) if sem == 2 else set())):
+            return None
+        fl: List[Dict[str, Any]] = []
+        if cred[1] + cred[2] + cr > max_year:
+            fl.append({"kind": "year_cap", "credits": cred[1] + cred[2] + cr, "cap": max_year})
+        if c == fyp or (sem == 2 and fyp in plan[2]):
+            other = cred[2] if c == fyp else cred[2] - 40 + cr
+            if other > 32:
+                fl.append({"kind": "fyp_load", "other": other})
+            core = [x for x in plan[2] if x in yr123] + ([c] if c != fyp and c in yr123 else [])
+            if core:
+                fl.append({"kind": "fyp_core", "with": core})
+        elif cred[sem] + cr > max_sem:
+            fl.append({"kind": "sem_cap", "sem": sem, "credits": cred[sem] + cr, "cap": max_sem})
+        if c not in ("EEE4022S", "EEE4124C", "EEE1000X", "EEE3000X"):
+            hits = [h for h in check_timetable_clashes(plan[sem] + [c])["hard_clashes"]
+                    if c in [t.upper() for t in h["entries"] if not t.endswith("_P")]]
+            if hits:
+                others: List[str] = []
+                for h in hits:
+                    others += [t.upper() for t in h["entries"] if not t.endswith("_P") and t.upper() != c
+                               and t.upper() not in others]
+                fl.append({"kind": "clash", "course": c, "with": others, "when": _clash_when(hits)})
+        return fl
+
+    if finish_one:
+        left = [c for c, _w in still]
+        one_opts: List[str] = []
+        if len(left) == 1 and not elective_short:
+            one_opts = left
+        elif not left and elective_short:
+            need_named = sum(int(e["needed"]) for e in elective_short if e["kind"] == "choice")
+            need_cr = sum(float(e["credits"]) for e in elective_short if e["kind"] == "credits")
+            kind = "choice" if (need_named == 1 and need_cr < 0.5) else ("credits" if (need_named == 0 and need_cr <= 16.5) else "")
+            one_opts = [o for e in elective_short if e["kind"] == kind for o in e["of"]
+                        if not (_done(o) or _planned(o)) and (not offered or o in offered)]
+        best: Optional[Tuple[str, List[Dict[str, Any]]]] = None
+        for o in dict.fromkeys(one_opts):
+            fl = _relaxed_flags(o)
+            if fl is not None and (best is None or len(fl) < len(best[1])):
+                best = (o, fl)
+        if best:
+            o, fl = best
+            plan[sem_of(o)].append(o)
+            cred[sem_of(o)] += float(COURSE_CREDITS.get(o, COURSE_CREDITS.get(o[:7], 16)))
+            for f_ in fl:
+                if f_["kind"] == "clash":
+                    clash_flags.append({k: v for k, v in f_.items() if k != "kind"})
+                else:
+                    approvals.append(f_)
+            still = [(c, w) for c, w in still if c != o]
+            elective_short, elect_still = _shortfalls()
     return {
         "S1": plan[1], "S2": plan[2],
         "s1_credits": cred[1], "s2_credits": cred[2], "credits": cred[1] + cred[2],
@@ -3174,6 +3250,7 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
         "electives_due": final_year <= ceiling,
         "repeat_courses_used": repeats_used,
         "clash_flags": clash_flags,
+        "approvals": approvals,
         "max_year": max_year, "max_sem": max_sem,
     }
 
@@ -3203,10 +3280,30 @@ def _clash_when(hits: List[Dict[str, Any]]) -> str:
 
 
 def _clash_sentences(plan: Dict[str, Any]) -> List[str]:
-    """A required elective planned despite a lecture clash (allow_named_clash)."""
-    return [f"{c['course']} and {_join_and(c['with'])} have a lecture clash on the 2027 timetable ({c['when']}), "
-            "so you need the programme convener's approval to take them together."
-            for c in (plan.get("clash_flags") or []) if c.get("with")]
+    """What the plan needs the convener to approve: a lecture clash (allow_named_clash, finish_one),
+    and for a last course planned in the year (finish_one) a heavier semester or year than the
+    guideline, or the project alongside more than 32 credits or a first to third year core course."""
+    out = []
+    for c in plan.get("clash_flags") or []:
+        if not c.get("with"):
+            continue
+        pair = (f"{c['course']} and {c['with'][0]} have a lecture clash" if len(c["with"]) == 1
+                else f"{c['course']} has a lecture clash with {_join_and(c['with'])}")
+        out.append(f"{pair} on the 2027 timetable ({c['when']}), so you need the programme convener's approval "
+                   "to take them together.")
+    for f in plan.get("approvals") or []:
+        if f["kind"] == "sem_cap":
+            out.append(f"Semester {f['sem']} then has {f['credits']:.0f} credits, more than the Department's guideline of "
+                       f"{f['cap']} a semester, so you need the programme convener's approval.")
+        elif f["kind"] == "year_cap":
+            out.append(f"The year then has {f['credits']:.0f} credits, more than the Department's guideline of {f['cap']}, "
+                       "so you need the programme convener's approval.")
+        elif f["kind"] == "fyp_core":
+            out.append(f"Taking EEE4022S in Semester 2 alongside {_join_and(f['with'])} needs the programme convener's approval.")
+        elif f["kind"] == "fyp_load":
+            out.append(f"Taking EEE4022S with {f['other']:.0f} other credits in Semester 2, more than the 32 usually allowed "
+                       "alongside the project, needs the programme convener's approval.")
+    return out
 
 
 def _sem_sentence(label: str, codes: List[str], credits: float) -> str:
@@ -3287,6 +3384,25 @@ def _unplanned_outstanding(basis: Dict[str, Any]) -> Tuple[List[str], bool]:
     return [c for c in _VAC_WORK if c in cm], "COMPSTUD" in cm
 
 
+# The year whose core list carries each piece of vacation work (2026 EBE Handbook programme
+# tables, all three EEE programmes): EEE1000X in the first year (ASPECT: second), EEE3000X in
+# the third year (ASPECT: fourth). The course outlines put EEE1000X in the long vacation after
+# the first year of registration and EEE3000X at the end of the third year.
+_VAC_DUE_YEAR = {"EEE1000X": (1, 2), "EEE3000X": (3, 4)}
+
+
+def _vac_due(basis: Dict[str, Any], vac: List[str]) -> List[str]:
+    """Vacation work not yet done that is due by now: the student has reached the curriculum
+    year whose core list carries it (Robyn, 10 Dec 2026: the FEC texts must tell students to
+    complete their vacation work, not only in the final year)."""
+    prog = str(basis.get("program") or "").strip().upper()
+    aspect = prog[2] == "8" if len(prog) > 2 else bool(basis.get("aspect"))
+    reached = basis.get("year_reached")
+    if reached is None:  # older saved results: years registered in EEE instead
+        reached = int(basis.get("eedur") or 0)
+    return [c for c in vac if int(reached) >= _VAC_DUE_YEAR.get(c, (1, 2))[1 if aspect else 0]]
+
+
 def _vac_phrase(vac: List[str]) -> str:
     return f"your vacation work ({' and '.join(vac)})"
 
@@ -3323,11 +3439,17 @@ def _concession_facts(basis: Dict[str, Any], code: str) -> Optional[Dict[str, An
     extras_only = not has_plan and bool(vac or comp) and need <= comp_cr + 0.5
     # Yunus's general wording when the student can take at least the threshold; otherwise
     # (fewer credits left, an FECC finalist, or fewer courses open) name the courses (Robyn, 10 Dec 2026).
-    specific = (has_plan and (base == "FECC" or need < thr - 0.5 or planned < thr - 0.5)) or extras_only
+    # A plan with anything the convener must approve (a clash, a heavier semester, the project
+    # alongside a third-year course) is named course by course: the general wording's limits
+    # would contradict it and leave a single course for the following year.
+    flagged = bool(plan.get("clash_flags") or plan.get("approvals")) if has_plan else False
+    specific = (has_plan and (base == "FECC" or need < thr - 0.5 or planned < thr - 0.5 or flagged)) or extras_only
     target = planned if specific else float(min(thr, need)) if not has_plan else float(thr)
     # Robyn, 10 Dec 2026: a final-year student's list must include vacation work not yet passed
     # (and, on the same footing, complementary studies).
     final_year = complete or extras_only
+    # Otherwise vacation work is named once it is due (Robyn, 10 Dec 2026), as a reminder that
+    # is not part of the condition; complementary studies stay with the final-year list.
     # The credit shortfall is already net of the named courses still owed, so the two add up
     elect_short_cr = (sum(16.0 * float(e.get("needed") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "choice")
                       + sum(float(e.get("credits") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "credits"))
@@ -3335,7 +3457,7 @@ def _concession_facts(basis: Dict[str, Any], code: str) -> Optional[Dict[str, An
             "base": base, "on_leave": on_leave, "nyear": nyear, "need": need, "thr": thr, "plan": plan,
             "s1": s1, "s2": s2, "planned": planned, "has_plan": has_plan, "complete": complete,
             "specific": specific, "target": target, "extras_only": extras_only, "final_year": final_year,
-            "vac": vac if final_year else [], "comp": comp if final_year else False,
+            "vac": vac if final_year else _vac_due(basis, vac), "comp": comp if final_year else False,
             "When": f"In {nyear}" if not on_leave else "In the year you return",
             "when": f"in {nyear}" if not on_leave else "in the year you return",
             "max_year": gy, "max_sem": gs}
@@ -3360,7 +3482,8 @@ def concession_condition(basis: Dict[str, Any], code: str) -> str:
     if not f["has_plan"] and f["need"] < f["thr"] - 0.5:
         core = [c for c in _need_credits(basis)[1] if c not in ("EEE1000X", "EEE3000X", "COMPSTUD")]
         return (f"{f['When']}, pass the remaining {f['need']:.0f} credits you need for your degree"
-                + (f", including {_course_list(core)}." if core else "."))
+                + (f", including {_course_list(core)}." if core else ".")
+                + (f" Also {extras}." if extras else ""))
     if f["specific"]:
         clash = _clash_sentences(f["plan"])
         # No "the last course(s) you need for your degree" (Robyn, 10 Dec 2026)
@@ -3370,11 +3493,13 @@ def concession_condition(basis: Dict[str, Any], code: str) -> str:
             return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}."] + clash)
         return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}"
                          f" ({f['planned']:.0f} credits{'' if n == 1 else ' in all'})."]
+                        + ([f"Also {extras}."] if extras else [])
                         + _elective_short_sentences(f["plan"], f["nyear"]) + clash)
     return (f"{f['When']}, pass at least {f['target']:.0f} credits from courses that count towards your degree. "
             f"Register for no more than {f['max_year']} credits for the year and no more than {f['max_sem']} credits in either semester. "
             "Register for outstanding courses from the lowest curriculum year first."
-            + (f" To graduate, you must also {extras}." if extras else ""))
+            + (f" To graduate, you must also {extras}." if extras and f["final_year"]
+               else f" Also {extras}." if extras else ""))
 
 
 def concession_instruction(basis: Dict[str, Any], code: str) -> str:
@@ -3430,7 +3555,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     for r in plan.get("repeat_courses_used") or []:
         lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the {nyear} timetable is final.")
     if f["specific"]:
-        if f["vac"] or f["comp"]:
+        if f["final_year"] and (f["vac"] or f["comp"]):
             lines.append("If you do not complete all of these, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
         else:
             lines.append(f"If you do not pass {'it' if n == 1 else 'them'}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
@@ -3601,7 +3726,7 @@ PROGRESSION_FORM_NOTES = [
         "Code used: your decision on the FEC page if you made one, otherwise FECCheck's code for the active FEC stage.",
         "HONS and FCH: from FECCheck's honours test (FB9.2: minimum time; credit-weighted average 65 and EEE4022 60 or more for HONS, 75 and 75 for FCH). Filled only for qualifying codes (QUAL, QUAS, LQUA, POTA, POTS).",
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction is a rule only for BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3), so this is N for every EEE student.",
-        "FECC or FECR concession text: the condition in the Department's wording (Yunus Abdul Gaffar's FECR text, adopted 10 Dec 2026): pass at least the returning-student credits (FB8.10(c): 116, or 112 on the 560-credit curriculum; ASPECT 96 or 92), no more than 128 credits a year and 64 in either semester (ASPECT 120 and 60), outstanding courses from the lowest curriculum year first. A student with fewer credits left than that, an FECC finalist, or a student who cannot take that many credits next year gets the courses by name and semester instead. For a student in their final year, vacation work (EEE1000X, EEE3000X) and complementary studies (COMPSTUD) not yet passed are added, because the plan never schedules them. The same condition with a one-year plan by semester, what failing would mean and the request to confirm registration is in the Working sheet. Drafts for FECR, LECR, DJCR, FECC, LFCC and DJPF rows only, not decisions.",
+        "FECC or FECR concession text: the condition in the Department's wording (Yunus Abdul Gaffar's FECR text, adopted 10 Dec 2026): pass at least the returning-student credits (FB8.10(c): 116, or 112 on the 560-credit curriculum; ASPECT 96 or 92), no more than 128 credits a year and 64 in either semester (ASPECT 120 and 60), outstanding courses from the lowest curriculum year first. A student with fewer credits left than that, an FECC finalist, or a student who cannot take that many credits next year gets the courses by name and semester instead. Vacation work not yet done is named once it is due (EEE1000X from the first year, EEE3000X from the third; ASPECT the second and fourth, as the 2026 Handbook's core lists place them), and for a student in their final year complementary studies (COMPSTUD) too, because the plan never schedules them. The same condition with a one-year plan by semester, what failing would mean and the request to confirm registration is in the Working sheet. Drafts for FECR, LECR, DJCR, FECC, LFCC and DJPF rows only, not decisions.",
         "Code meanings follow UCT's Glossary of Higher Education Planning Terms (Academic Standing Codes): RENN academically not eligible to continue, SUPP continue if supp/DE exams passed and must appeal in case they are failed, RACC concession (RAC) to continue in the same faculty and programme. The L and DJ combined codes are not defined there; FECCheck maps them to the plain codes.",
         "SUPP, RENN or LRNN recommendation text: a DRAFT for the supplementary codes SUPP, FECP, LSUP, LECP, DJPS and DJPB, the exclusion codes RENN, LRNN and DJPR, and the RAC concession codes RACC and LRCC (with the one-year plan as the conditions). DJPN and RUSR are left blank because their meaning is not defined in FECCheck. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
         "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
