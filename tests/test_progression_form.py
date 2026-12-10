@@ -162,6 +162,29 @@ assert a.concession_condition(_g, "FECR").endswith("lowest curriculum year first
 assert "and your vacation work (EEE1000X and EEE3000X)." in a.recommendation_text(tri["ABCDEF002"]["form_basis"], "RENN")
 print("vacation work OK")
 
+# Mechatronics electives (Robyn, 10 Dec 2026): at least two of EEE4117F, EEE4118F and EEE4119F, each rule met
+# on its own (another elective never stands in for a named one), plus 48 elective credits
+from program_defs import PROGRAM_SPECS
+_core = [sp for sp in PROGRAM_SPECS if sp["code"] == "EB011" and sp["start_year"] <= 2023 <= sp["end_year"]][0]["core"]
+def _plan(missing, extra):
+    passed = {c for c in _core if c not in missing} | set(extra)
+    return a.plan_next_year(passed, [c for c in _core if c in missing], "EB011", 2023, attempted=set(missing), rcurcr=576)
+_fy = ["CML4607F", "EEE4113F", "EEE4125C", "EEE4124C", "EEE4022S"]
+pb_ = _plan(_fy, ["EEE4114F", "EEE4120F"])          # none of the three passed: two planned, then the project
+assert {"EEE4117F", "EEE4118F"} <= set(pb_["S1"]) and "EEE4022S" in pb_["S2"] and not pb_["elective_shortfall"], pb_
+pa_ = _plan(_fy, [])                                # nothing passed: the project comes before extra elective credits
+assert "EEE4022S" in pa_["S2"] and not [x for x in pa_["S1"] + pa_["S2"] if x in ("EEE4123C", "EEE2051L", "HUB4045F", "HUB2005F")], pa_
+assert pa_["elective_shortfall"][0]["kind"] == "credits" and pa_["elective_shortfall"][0]["credits"] == 16
+pd_ = _plan(_fy + ["EEE3094S"], ["EEE4114F"])       # EEE4118F and EEE4119F blocked: never replaced by EEE4120F
+sh = [e for e in pd_["elective_shortfall"] if e["kind"] == "choice"]
+assert sh and sh[0]["needed"] == 1 and sh[0]["reasons"] == {"EEE4118F": "prerequisites not yet met", "EEE4119F": "prerequisites not yet met"}, pd_
+sd = " ".join(a._elective_short_sentences(pd_, 2027))
+assert sd == ("You also still need one more of EEE4117F, EEE4118F and EEE4119F, because at least two of these three are required for your degree. "
+              "In 2027, EEE4118F and EEE4119F cannot be planned (prerequisites not yet met)."), sd
+pg_ = _plan(["EEE4022S"], ["EEE4119F", "EEE4114F", "EEE4120F", "CML4607F", "EEE4113F", "EEE4125C", "EEE4124C"])
+assert pg_["S1"] == ["EEE4117F"] and pg_["S2"] == ["EEE4022S"] and not pg_["elective_shortfall"], pg_   # EEE4119F passed: one more is enough
+print("electives OK")
+
 # Faculty form for a list of IDs (made-up students only)
 import re as _re
 crs3 = open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read()

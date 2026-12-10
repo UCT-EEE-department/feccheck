@@ -2928,18 +2928,18 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
     spec = ([sp for sp in PROGRAM_SPECS if sp["code"] == std and sp["start_year"] <= yfdreg <= sp["end_year"]]
             or [sp for sp in PROGRAM_SPECS if sp["code"] == std])
     spec = spec[0] if spec else {}
+    # Elective rules: "necore" = at least n of a named list (Mechatronics: two of EEE4117F,
+    # EEE4118F and EEE4119F); "cecore" = a credit total from a wider list (48 credits).
+    ne_rules = [(int(r[0]), list(r[1:])) for r in spec.get("necore", [])]
+    ce_rules = [(float(r[0]), list(r[1:])) for r in spec.get("cecore", [])]
     elective_opts: List[str] = []
-    elect_needed = 0
-    for rule in spec.get("necore", []):
-        n_req, opts = int(rule[0]), list(rule[1:])
-        have = sum(1 for o in opts if is_req_token_satisfied(o, passed)[0])
-        elect_needed = max(elect_needed, n_req - have)
+    for _n, opts in ne_rules + ce_rules:
         elective_opts += [o for o in opts if o not in elective_opts]
-    for rule in spec.get("cecore", []):
-        cr_req, opts = float(rule[0]), list(rule[1:])
-        have_cr = sum(float(COURSE_CREDITS.get(o, 16)) for o in opts if is_req_token_satisfied(o, passed)[0])
-        elect_needed = max(elect_needed, int(np.ceil(max(0.0, cr_req - have_cr) / 16.0)))
-        elective_opts += [o for o in opts if o not in elective_opts]
+    # Only electives still on the newest curriculum's lists are planned (older options such as
+    # HUB4045F, HUB2005F, EEE4123C or EEE2051L still count when passed, but are not offered).
+    _all_specs = [sp for sp in PROGRAM_SPECS if sp["code"] == std]
+    _newest = max(_all_specs, key=lambda sp: sp["start_year"]) if _all_specs else {}
+    offered = {o for r in list(_newest.get("necore", [])) + list(_newest.get("cecore", [])) for o in r[1:]}
 
     def sem_of(c: str) -> int:
         return 1 if len(c) > 7 and c[7] in ("F", "A") else 2
@@ -3011,15 +3011,63 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
         why = try_add(c)
         if why:
             later.append((c, why))
-    # Electives next, so that a Semester 1 elective can open EEE4022S in Semester 2
-    added_elect = 0
-    for o in elective_opts:
-        if added_elect >= elect_needed:
-            break
-        if is_req_token_satisfied(o, passed)[0] or o in plan[1] + plan[2]:
-            continue
-        if try_add(o) is None:
-            added_elect += 1
+    # Electives next, so that a Semester 1 elective can open EEE4022S in Semester 2. The named
+    # choice comes first (each rule is met on its own: another elective never stands in for one
+    # of the named courses), then the credit total, counting what is passed and planned.
+    def _done(o: str) -> bool:
+        return is_req_token_satisfied(o, passed)[0]
+
+    def _planned(o: str) -> bool:
+        return o in plan[1] + plan[2]
+
+    elective_why: Dict[str, str] = {}
+    named = {o for _n, opts in ne_rules for o in opts}
+    for n_req, opts in ne_rules:
+        for o in opts:
+            if sum(1 for x in opts if _done(x) or _planned(x)) >= n_req:
+                break
+            if _done(o) or _planned(o):
+                continue
+            if offered and o not in offered:
+                elective_why[o] = "no longer offered"
+                continue
+            why = try_add(o)
+            if why:
+                elective_why[o] = why
+    # Re-try deferred courses whose prerequisite is now planned in Semester 1 (EEE4022S after
+    # a Semester 1 elective), before more electives are added for the credit total.
+    retried: List[Tuple[str, str]] = []
+    for c, why in later:
+        if c not in plan[1] + plan[2]:
+            w2 = try_add(c) if why == "prerequisites not yet met" else why
+            if w2:
+                retried.append((c, w2))
+    later = retried
+    for cr_req, opts in ce_rules:
+        for o in [x for x in opts if x in named] + [x for x in opts if x not in named]:
+            if sum(float(COURSE_CREDITS.get(x, 16)) for x in opts if _done(x) or _planned(x)) >= cr_req:
+                break
+            if _done(o) or _planned(o):
+                continue
+            if offered and o not in offered:
+                continue
+            why = try_add(o)
+            if why:
+                elective_why.setdefault(o, why)
+    elective_short: List[Dict[str, Any]] = []
+    elect_still = 0
+    for n_req, opts in ne_rules:
+        short = n_req - sum(1 for o in opts if _done(o) or _planned(o))
+        if short > 0:
+            elect_still = max(elect_still, short)
+            elective_short.append({"kind": "choice", "needed": short, "n_req": n_req, "of": opts,
+                                   "reasons": {o: elective_why.get(o, "") for o in opts if not (_done(o) or _planned(o))}})
+    for cr_req, opts in ce_rules:
+        short_cr = cr_req - sum(float(COURSE_CREDITS.get(o, 16)) for o in opts if _done(o) or _planned(o))
+        if short_cr > 0.5:
+            elect_still = max(elect_still, int(np.ceil(short_cr / 16.0)))
+            elective_short.append({"kind": "credits", "credits": short_cr, "cr_req": cr_req,
+                                   "of": [o for o in opts if not offered or o in offered]})
     # Re-try deferred courses whose prerequisite is now planned in Semester 1
     still: List[Tuple[str, str]] = []
     for c, why in later:
@@ -3031,7 +3079,9 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
         "S1": plan[1], "S2": plan[2],
         "s1_credits": cred[1], "s2_credits": cred[2], "credits": cred[1] + cred[2],
         "deferred": [{"course": c, "reason": w} for c, w in still],
-        "electives_still_needed": max(0, elect_needed - added_elect),
+        "electives_still_needed": elect_still,
+        "elective_shortfall": elective_short,
+        "electives_due": final_year <= ceiling,
         "repeat_courses_used": repeats_used,
         "max_year": max_year, "max_sem": max_sem,
     }
@@ -3072,6 +3122,37 @@ def _sem_phrase(plan: Dict[str, Any]) -> str:
         if codes:
             parts.append(f"{_course_list(codes)} in {label}")
     return ", and ".join(parts)
+
+
+def _join_and(codes: List[str]) -> str:
+    codes = list(codes)
+    return codes[0] if len(codes) == 1 else ", ".join(codes[:-1]) + " and " + codes[-1]
+
+
+def _elective_short_sentences(plan: Dict[str, Any], nyear: int) -> List[str]:
+    """Elective rules the one-year plan could not meet, for a student whose electives are due
+    (final curriculum year): the named choice (Mechatronics: at least two of EEE4117F, EEE4118F
+    and EEE4119F) and the elective credit total (48 credits)."""
+    if not plan.get("electives_due"):
+        return []
+    out = []
+    for e in plan.get("elective_shortfall") or []:
+        if e["kind"] == "choice":
+            k, opts = int(e["needed"]), list(e["of"])
+            sent = (f"You also still need {_NUM_WORDS.get(k, k)} more of {_join_and(opts)}, because at least "
+                    f"{_NUM_WORDS.get(int(e['n_req']), e['n_req'])} of these {_NUM_WORDS.get(len(opts), len(opts))} are required for your degree.")
+            by_reason: Dict[str, List[str]] = {}
+            for o, r in (e.get("reasons") or {}).items():
+                if r and not r.startswith("a later year"):
+                    by_reason.setdefault(r, []).append(o)
+            if by_reason:
+                sent += f" In {nyear}, " + "; ".join(
+                    f"{_join_and(cs)} cannot be planned ({r})" for r, cs in by_reason.items()) + "."
+            out.append(sent)
+        elif e.get("of"):
+            out.append(f"You also still need {e['credits']:.0f} more elective credits from {_join_and(e['of'])}, "
+                       f"because at least {e['cr_req']:.0f} elective credits are required for your degree.")
+    return out
 
 
 _VAC_WORK = ("EEE1000X", "EEE3000X")
@@ -3161,8 +3242,9 @@ def concession_condition(basis: Dict[str, Any], code: str) -> str:
         if f["complete"]:
             return (f"{f['When']}, pass {_sem_phrase(f['plan'])}, "
                     f"the last {'course' if n == 1 else 'courses'} you need for your degree.")
-        return (f"{f['When']}, pass {_sem_phrase(f['plan'])}"
-                f" ({f['planned']:.0f} credits{'' if n == 1 else ' in all'}).")
+        return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}"
+                         f" ({f['planned']:.0f} credits{'' if n == 1 else ' in all'})."]
+                        + _elective_short_sentences(f["plan"], f["nyear"]))
     return (f"{f['When']}, pass at least {f['target']:.0f} credits from courses that count towards your degree. "
             f"Register for no more than {f['max_year']} credits for the year and no more than {f['max_sem']} credits in either semester. "
             "Register for outstanding courses from the lowest curriculum year first."
@@ -3210,6 +3292,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
             lines.append(f"That is {planned:.0f} credits, so you need to pass {'it' if n == 1 else 'all of them'}.")
         else:
             lines.append(f"That is {planned:.0f} credits, so you can fail at most {planned - target:.0f} credits and still meet the condition.")
+        lines.extend(_elective_short_sentences(plan, nyear))
     elif not f["complete"]:
         lines.append("These are the outstanding courses you can register for, lowest curriculum year first.")
     for d in plan.get("deferred") or []:
