@@ -259,9 +259,10 @@ class FECCheck:
     @staticmethod
     def _one_project_pass(srec_df, pip):
         """Local change: pass at most one EEE4022 row in a scenario.
-        A failed EEE4022F and its EEE4022S repeat can both sit in the
-        current year; passing both would count the 40-credit project
-        twice. Keep a row already passed, else the last (S) row."""
+        An EEE4022F that is not complete (GIP or not passed) and the
+        EEE4022S that continues it can both sit in the current year;
+        passing both would count the 40-credit project twice. Keep a row
+        already passed, else the last (S) row."""
         proj = pip & srec_df['course'].astype(str).str.contains('EEE4022', na=False)
         if proj.sum() <= 1:
             return pip

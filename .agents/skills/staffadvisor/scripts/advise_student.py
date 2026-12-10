@@ -1282,6 +1282,9 @@ def build_audit_dict(
             st_label = "Pending (Supp/DE/OS)"
         elif perc == "" and sym == "":
             st_label = "Registered (In Progress)"
+        elif perc == "GIP" or sym == "GIP":
+            # Grade in progress: not complete, not failed (e.g. EEE4022F continuing as EEE4022S)
+            st_label = "Registered (In Progress, GIP)"
         else:
             st_label = "Failed"
         curr_courses.append({
@@ -2734,7 +2737,7 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
 
 def _need_credits(basis: Dict[str, Any]) -> Tuple[float, List[str]]:
     """Credits still needed for the degree. The total-credit gap alone can be 0 while a
-    core course (e.g. an absent or failed EEE4022S) is still missing, when the student has
+    core course (e.g. an absent or incomplete EEE4022S) is still missing, when the student has
     surplus credits, so take the larger of the gap and the missing core credits."""
     gap = max(0.0, float(basis["rcurcr"]) - float(basis["totalcr"]))
     core = [str(c).strip().upper() for c in basis.get("cmissing") or []

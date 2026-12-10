@@ -70,3 +70,13 @@ assert st["GA3"]["status"] == "outstanding" and st["GA3"]["needs"] == ["EEE3099S
 st = {x["id"]: x["status"] for x in a.ga_status({"EEE3088F"}, {"EEE4113F"}, set(), 576, None, {"EEE3088F": 2022})}
 assert st["GA3"] == "registered", st
 print("OK EB009/EB022 and year limits")
+
+# GIP (grade in progress) is not complete and not failed
+r = json.loads(a.run_student_planner_audit(json.dumps({
+    "program": "EB011", "first_eee_reg": 2025, "current_year": 2026, "gpa": 60,
+    "courses": [{"course": c, "yt": 2025, "perc": "60", "symbol": "3"} for c in Y1]
+             + [{"course": "EEE2045F", "yt": 2026, "perc": "GIP", "symbol": "GIP"}]})))
+row = next(c for c in r["audit"]["current_year_courses"] if c["course"] == "EEE2045F")
+assert row["status"] == "Registered (In Progress, GIP)", row
+assert "EEE2045F" not in r["audit"]["standing"]["failed_current_year"]
+print("OK GIP")
