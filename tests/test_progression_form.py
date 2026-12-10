@@ -183,6 +183,11 @@ assert sd == ("You also still need one more of EEE4117F, EEE4118F and EEE4119F, 
               "In 2027, EEE4118F and EEE4119F cannot be planned (prerequisites not yet met)."), sd
 pg_ = _plan(["EEE4022S"], ["EEE4119F", "EEE4114F", "EEE4120F", "CML4607F", "EEE4113F", "EEE4125C", "EEE4124C"])
 assert pg_["S1"] == ["EEE4117F"] and pg_["S2"] == ["EEE4022S"] and not pg_["elective_shortfall"], pg_   # EEE4119F passed: one more is enough
+# Electrical and Computer: the third-year elective choice (two of CSC2042S, EEE3093S, EEE3094S) is planned as year 3
+_ec = [sp for sp in PROGRAM_SPECS if sp["code"] == "EB022" and sp["start_year"] <= 2025 <= sp["end_year"]][0]["core"]
+_ecp = {c for c in _ec if c[3] in "12" and c != "EEE1000X"} - {"PHY2010S"}
+pe_ = a.plan_next_year(_ecp, [c for c in _ec if c not in _ecp], "EB022", 2025, attempted={"PHY2010S"}, rcurcr=560)
+assert {"CSC2042S", "EEE3093S", "EEE3094S"} & set(pe_["S1"] + pe_["S2"]), pe_
 print("electives OK")
 
 # Faculty form for a list of IDs (made-up students only)

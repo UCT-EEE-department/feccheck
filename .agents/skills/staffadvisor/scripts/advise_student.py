@@ -2895,6 +2895,12 @@ def _curriculum_year(code: str, program: str) -> int:
     return y
 
 
+def _timetable_year(code: str, program: str) -> Optional[int]:
+    """Curriculum year of a course for this programme only if Fred's timetable lists it."""
+    _curriculum_year(code, program)  # fills the cache
+    return _CURR_YEAR_CACHE.get((program, code))
+
+
 def _prereqs_met(code: str, passed: Set[str]) -> bool:
     rule = find_prereq_rule(code)
     if not rule:
@@ -2965,7 +2971,9 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
     elective_only = {o for o in elective_opts if o not in wanted}
 
     def try_add(c: str) -> Optional[str]:
-        yr = final_year if c in elective_only else _curriculum_year(c, program)
+        # An elective takes its year from the programme's timetable (the Electrical and Computer
+        # third-year electives CSC2042S, EEE3093S and EEE3094S are year 3), otherwise the final year.
+        yr = (_timetable_year(c, program) or final_year) if c in elective_only else _curriculum_year(c, program)
         if yr > ceiling:
             return f"a later year of the curriculum (after the year {lowest} and {lowest + 1} courses)"
         why = _try_add(c)
@@ -3206,7 +3214,10 @@ def _concession_facts(basis: Dict[str, Any], code: str) -> Optional[Dict[str, An
     # Robyn, 10 Dec 2026: a final-year student's list must include vacation work not yet passed
     # (and, on the same footing, complementary studies).
     final_year = complete or extras_only
-    return {"base": base, "on_leave": on_leave, "nyear": nyear, "need": need, "thr": thr, "plan": plan,
+    elect_short_cr = max([16.0 * float(e.get("needed") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "choice"]
+                         + [float(e.get("credits") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "credits"] + [0.0])
+    return {"comp_cr": comp_cr, "elect_short_cr": elect_short_cr,
+            "base": base, "on_leave": on_leave, "nyear": nyear, "need": need, "thr": thr, "plan": plan,
             "s1": s1, "s2": s2, "planned": planned, "has_plan": has_plan, "complete": complete,
             "specific": specific, "target": target, "extras_only": extras_only, "final_year": final_year,
             "vac": vac if final_year else [], "comp": comp if final_year else False,
@@ -3292,7 +3303,9 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
             lines.append(f"That is {planned:.0f} credits, so you need to pass {'it' if n == 1 else 'all of them'}.")
         else:
             lines.append(f"That is {planned:.0f} credits, so you can fail at most {planned - target:.0f} credits and still meet the condition.")
-        lines.extend(_elective_short_sentences(plan, nyear))
+        # Only when the electives are all that would be left after this year (final-year students)
+        if planned + f["comp_cr"] + f["elect_short_cr"] >= f["need"] - 0.5:
+            lines.extend(_elective_short_sentences(plan, nyear))
     elif not f["complete"]:
         lines.append("These are the outstanding courses you can register for, lowest curriculum year first.")
     for d in plan.get("deferred") or []:
