@@ -141,6 +141,27 @@ assert a._limit_text(y, 2).startswith("Yes on current results.")
 assert "EEE4022S" in a.progression_form_fields(ab, "FECR")["FECC or FECR concession text"]
 print("absent project OK")
 
+# Final-year students: vacation work and complementary studies not yet passed are on the list (Robyn, 10 Dec 2026)
+c3 = json.loads(a.run_browser_cohort_triage(open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read(), "eoy-exam", ""))["by_id"]["FINALC003"]["form_basis"]
+assert a.concession_condition(c3, "FECR") == "In 2027, pass EEE4022S (40 credits) in Semester 2, the last course you need for your degree."
+v3 = dict(c3, cmissing=["EEE4022S", "EEE3000X"])
+assert a.concession_condition(v3, "FECR") == ("In 2027, pass EEE4022S (40 credits) in Semester 2. Also complete your vacation work (EEE3000X). "
+                                             "These are the last requirements for your degree."), a.concession_condition(v3, "FECR")
+assert "If you do not complete all of these" in a.concession_instruction(v3, "FECR")
+vc3 = dict(c3, cmissing=["EEE4022S", "COMPSTUD", "EEE1000X", "EEE3000X"])
+assert "Also pass an approved complementary studies course (COMPSTUD) and complete your vacation work (EEE1000X and EEE3000X)." in a.concession_condition(vc3, "FECR")
+only = dict(fin["FINALA001"]["form_basis"], cmissing=["EEE3000X"])
+assert a.concession_condition(only, "FECC") == "In 2027, complete your vacation work (EEE3000X), the last requirement for your degree."
+assert "You still need 0 credits" not in a.concession_instruction(only, "FECC")
+# Not in the final year: Yunus's general wording, no vacation work sentence
+assert "vacation work" not in a.concession_condition(tri["ABCDEF002"]["form_basis"], "FECR")
+# Final year with the general wording: the vacation work sentence is added
+_b = tri["ABCDEF002"]["form_basis"]; _pl = dict(_b["plan_next_year"], deferred=[], electives_still_needed=0)
+_g = dict(_b, plan_next_year=_pl, cmissing=list(_pl["S1"]) + list(_pl["S2"]) + ["EEE3000X"], totalcr=float(_b["rcurcr"]) - _pl["credits"])
+assert a.concession_condition(_g, "FECR").endswith("lowest curriculum year first. To graduate, you must also complete your vacation work (EEE3000X).")
+assert "and your vacation work (EEE1000X and EEE3000X)." in a.recommendation_text(tri["ABCDEF002"]["form_basis"], "RENN")
+print("vacation work OK")
+
 # Faculty form for a list of IDs (made-up students only)
 import re as _re
 crs3 = open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read()

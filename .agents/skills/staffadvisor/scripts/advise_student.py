@@ -3074,6 +3074,30 @@ def _sem_phrase(plan: Dict[str, Any]) -> str:
     return ", and ".join(parts)
 
 
+_VAC_WORK = ("EEE1000X", "EEE3000X")
+
+
+def _unplanned_outstanding(basis: Dict[str, Any]) -> Tuple[List[str], bool]:
+    """Requirements the one-year plan never schedules but the degree needs: vacation work
+    (EEE1000X, EEE3000X) and complementary studies (COMPSTUD), from FECCheck's missing list."""
+    cm = {str(c).strip().upper() for c in basis.get("cmissing") or []}
+    return [c for c in _VAC_WORK if c in cm], "COMPSTUD" in cm
+
+
+def _vac_phrase(vac: List[str]) -> str:
+    return f"your vacation work ({' and '.join(vac)})"
+
+
+def _extras_clause(vac: List[str], comp: bool) -> str:
+    """'pass an approved complementary studies course (COMPSTUD) and complete your vacation work (EEE3000X)'."""
+    parts = []
+    if comp:
+        parts.append("pass an approved complementary studies course (COMPSTUD)")
+    if vac:
+        parts.append(f"complete {_vac_phrase(vac)}")
+    return " and ".join(parts)
+
+
 def _concession_facts(basis: Dict[str, Any], code: str) -> Optional[Dict[str, Any]]:
     """Shared working for the concession texts (FECR, FECC, RACC and their L and DJ forms)."""
     base, on_leave, _dj = _base_code(code)
@@ -3083,20 +3107,28 @@ def _concession_facts(basis: Dict[str, Any], code: str) -> Optional[Dict[str, An
     need = _need_credits(basis)[0]
     thr = _returning_threshold(basis)
     plan = basis.get("plan_next_year") or {}
-    if need < 0.5 and not (plan.get("S1") or plan.get("S2")):
+    vac, comp = _unplanned_outstanding(basis)
+    comp_cr = float(COURSE_CREDITS.get("COMPSTUD", 18)) if comp else 0.0
+    if need < 0.5 and not (plan.get("S1") or plan.get("S2")) and not vac:
         return None  # nothing outstanding on FECCheck's count: no condition to draft
     gy, gs = guide_limits(bool(basis.get("aspect")))
     s1, s2 = list(plan.get("S1") or []), list(plan.get("S2") or [])
     planned = float(plan.get("credits") or 0)
     has_plan = bool(s1 or s2)
-    complete = has_plan and planned >= need - 0.5 and not plan.get("deferred") and not plan.get("electives_still_needed")
+    # Final year: the plan, with complementary studies and vacation work, completes the degree.
+    complete = has_plan and planned + comp_cr >= need - 0.5 and not plan.get("deferred") and not plan.get("electives_still_needed")
+    extras_only = not has_plan and bool(vac or comp) and need <= comp_cr + 0.5
     # Yunus's general wording when the student can take at least the threshold; otherwise
     # (fewer credits left, an FECC finalist, or fewer courses open) name the courses (Robyn, 10 Dec 2026).
-    specific = has_plan and (base == "FECC" or need < thr - 0.5 or planned < thr - 0.5)
+    specific = (has_plan and (base == "FECC" or need < thr - 0.5 or planned < thr - 0.5)) or extras_only
     target = planned if specific else float(min(thr, need)) if not has_plan else float(thr)
+    # Robyn, 10 Dec 2026: a final-year student's list must include vacation work not yet passed
+    # (and, on the same footing, complementary studies).
+    final_year = complete or extras_only
     return {"base": base, "on_leave": on_leave, "nyear": nyear, "need": need, "thr": thr, "plan": plan,
             "s1": s1, "s2": s2, "planned": planned, "has_plan": has_plan, "complete": complete,
-            "specific": specific, "target": target,
+            "specific": specific, "target": target, "extras_only": extras_only, "final_year": final_year,
+            "vac": vac if final_year else [], "comp": comp if final_year else False,
             "When": f"In {nyear}" if not on_leave else "In the year you return",
             "when": f"in {nyear}" if not on_leave else "in the year you return",
             "max_year": gy, "max_sem": gs}
@@ -3113,11 +3145,19 @@ def concession_condition(basis: Dict[str, Any], code: str) -> str:
     if not f:
         return ""
     n = len(f["s1"] + f["s2"])
+    vac, comp = f["vac"], f["comp"]
+    extras = _extras_clause(vac, comp)
+    if f["extras_only"]:
+        k = len(vac) + int(comp)
+        return f"{f['When']}, {extras}, the last {'requirement' if k == 1 else 'requirements'} for your degree."
     if not f["has_plan"] and f["need"] < f["thr"] - 0.5:
         core = [c for c in _need_credits(basis)[1] if c not in ("EEE1000X", "EEE3000X", "COMPSTUD")]
         return (f"{f['When']}, pass the remaining {f['need']:.0f} credits you need for your degree"
                 + (f", including {_course_list(core)}." if core else "."))
     if f["specific"]:
+        if f["complete"] and extras:
+            return (f"{f['When']}, pass {_sem_phrase(f['plan'])}. Also {extras}. "
+                    "These are the last requirements for your degree.")
         if f["complete"]:
             return (f"{f['When']}, pass {_sem_phrase(f['plan'])}, "
                     f"the last {'course' if n == 1 else 'courses'} you need for your degree.")
@@ -3125,7 +3165,8 @@ def concession_condition(basis: Dict[str, Any], code: str) -> str:
                 f" ({f['planned']:.0f} credits{'' if n == 1 else ' in all'}).")
     return (f"{f['When']}, pass at least {f['target']:.0f} credits from courses that count towards your degree. "
             f"Register for no more than {f['max_year']} credits for the year and no more than {f['max_sem']} credits in either semester. "
-            "Register for outstanding courses from the lowest curriculum year first.")
+            "Register for outstanding courses from the lowest curriculum year first."
+            + (f" To graduate, you must also {extras}." if extras else ""))
 
 
 def concession_instruction(basis: Dict[str, Any], code: str) -> str:
@@ -3152,7 +3193,10 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     lines.append(concession_condition(basis, code))
 
     if not f["has_plan"]:
-        lines.append(f"You still need {f['need']:.0f} credits for your degree. Please see me before you register so that we can agree your courses.")
+        if f["extras_only"]:
+            lines.append("Please see me so that we can agree how you will complete this.")
+        else:
+            lines.append(f"You still need {f['need']:.0f} credits for your degree. Please see me before you register so that we can agree your courses.")
         lines.append(f"If you do not meet the conditions {f['when']}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
         return " ".join(l for l in lines if l)
 
@@ -3174,7 +3218,10 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     for r in plan.get("repeat_courses_used") or []:
         lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the {nyear} timetable is final.")
     if f["specific"]:
-        lines.append(f"If you do not pass {'it' if n == 1 else 'them'}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
+        if f["vac"] or f["comp"]:
+            lines.append("If you do not complete all of these, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
+        else:
+            lines.append(f"If you do not pass {'it' if n == 1 else 'them'}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
     else:
         lines.append(f"If you pass fewer than {target:.0f} credits {f['when']}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
     lines.append("Please confirm your registration with me before you register.")
@@ -3272,7 +3319,9 @@ def recommendation_text(basis: Dict[str, Any], code: str) -> str:
     lines.append("You may appeal to a Faculty Readmission Appeal Committee (RAC), using the RAC Service Request in PeopleSoft Self Service, by that faculty's deadline. Late appeals are not accepted, and the RAC's decision is final. The RAC considers events beyond your control, the evidence for them, and evidence that the difficulties have been resolved or planned for.")
     lines.append("If you do not appeal, or the appeal is unsuccessful, you may apply for readmission after an interval of at least one year, with evidence of academic rehabilitation or significantly improved motivation (FB8.7).")
     need = _need_credits(basis)[0]
-    lines.append(f"You still need {need:.0f} credits for your degree.")
+    _vac, _comp = _unplanned_outstanding(basis)
+    lines.append(f"You still need {need:.0f} credits for your degree"
+                 + (f", and {_vac_phrase(_vac)}." if _vac else "."))
     plan = basis.get("plan_next_year") or {}
     pl = _plan_sentences(plan)
     if pl:
@@ -3340,7 +3389,7 @@ PROGRESSION_FORM_NOTES = [
         "Code used: your decision on the FEC page if you made one, otherwise FECCheck's code for the active FEC stage.",
         "HONS and FCH: from FECCheck's honours test (FB9.2: minimum time; credit-weighted average 65 and EEE4022 60 or more for HONS, 75 and 75 for FCH). Filled only for qualifying codes (QUAL, QUAS, LQUA, POTA, POTS).",
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction is a rule only for BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3), so this is N for every EEE student.",
-        "FECC or FECR concession text: the condition in the Department's wording (Yunus Abdul Gaffar's FECR text, adopted 10 Dec 2026): pass at least the returning-student credits (FB8.10(c): 116, or 112 on the 560-credit curriculum; ASPECT 96 or 92), no more than 128 credits a year and 64 in either semester (ASPECT 120 and 60), outstanding courses from the lowest curriculum year first. A student with fewer credits left than that, an FECC finalist, or a student who cannot take that many credits next year gets the courses by name and semester instead. The same condition with a one-year plan by semester, what failing would mean and the request to confirm registration is in the Working sheet. Drafts for FECR, LECR, DJCR, FECC, LFCC and DJPF rows only, not decisions.",
+        "FECC or FECR concession text: the condition in the Department's wording (Yunus Abdul Gaffar's FECR text, adopted 10 Dec 2026): pass at least the returning-student credits (FB8.10(c): 116, or 112 on the 560-credit curriculum; ASPECT 96 or 92), no more than 128 credits a year and 64 in either semester (ASPECT 120 and 60), outstanding courses from the lowest curriculum year first. A student with fewer credits left than that, an FECC finalist, or a student who cannot take that many credits next year gets the courses by name and semester instead. For a student in their final year, vacation work (EEE1000X, EEE3000X) and complementary studies (COMPSTUD) not yet passed are added, because the plan never schedules them. The same condition with a one-year plan by semester, what failing would mean and the request to confirm registration is in the Working sheet. Drafts for FECR, LECR, DJCR, FECC, LFCC and DJPF rows only, not decisions.",
         "Code meanings follow UCT's Glossary of Higher Education Planning Terms (Academic Standing Codes): RENN academically not eligible to continue, SUPP continue if supp/DE exams passed and must appeal in case they are failed, RACC concession (RAC) to continue in the same faculty and programme. The L and DJ combined codes are not defined there; FECCheck maps them to the plain codes.",
         "SUPP, RENN or LRNN recommendation text: a DRAFT for the supplementary codes SUPP, FECP, LSUP, LECP, DJPS and DJPB, the exclusion codes RENN, LRNN and DJPR, and the RAC concession codes RACC and LRCC (with the one-year plan as the conditions). DJPN and RUSR are left blank because their meaning is not defined in FECCheck. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
         "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
