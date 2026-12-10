@@ -1283,8 +1283,12 @@ def build_audit_dict(
         elif perc == "" and sym == "":
             st_label = "Registered (In Progress)"
         elif perc == "GIP" or sym == "GIP":
-            # Grade in progress: not complete, not failed (e.g. EEE4022F continuing as EEE4022S)
+            # GIP: multi-year course still in progress, result expected in a later year (G26)
             st_label = "Registered (In Progress, GIP)"
+        elif perc == "ATT" or sym == "ATT":
+            st_label = "Attended (no credit)"
+        elif perc == "EXC" or sym == "EXC":
+            st_label = "Credit excluded (EXC)"
         else:
             st_label = "Failed"
         curr_courses.append({
@@ -2455,7 +2459,7 @@ def student_condition_check(condition: Dict[str, Any], audit: Dict[str, Any], st
                    + (f" ({target_source})" if target_source else "")
                    + (f", including {', '.join(must)}" if must else "")
                    + f"; register for no more than {max_year:.0f} credits a year and {max_sem:.0f} a semester. "
-                   + "If you do not meet it, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
+                   + "If you do not meet it, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
     return {
         "has_condition": has_cond,
         "code": code,
@@ -3073,7 +3077,7 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
 
     if not (s1 or s2):
         lines.append(f"You still need {need:.0f} credits for your degree. Please see me before you register so that we can agree your courses.")
-        lines.append(f"If you do not meet the conditions {when}, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
+        lines.append(f"If you do not meet the conditions {when}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
         return " ".join(lines)
 
     finishing = base == "FECC" or (planned >= need - 0.5 and not plan.get("deferred") and not plan.get("electives_still_needed"))
@@ -3105,9 +3109,9 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
     for r in plan.get("repeat_courses_used") or []:
         lines.append(f"{r} is a repeat course that runs in the other semester. Check its lecture times when the 2027 timetable is final.")
     if base == "FECC" or finishing:
-        lines.append(f"If you do not pass {'it' if len(s1 + s2) == 1 else 'them'}, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
+        lines.append(f"If you do not pass {'it' if len(s1 + s2) == 1 else 'them'}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
     else:
-        lines.append(f"If you pass fewer than {target:.0f} credits {when}, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
+        lines.append(f"If you pass fewer than {target:.0f} credits {when}, the FEC can decide that you are not eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
     lines.append("Please confirm your registration with me before you register.")
     return " ".join(l for l in lines if l)
 
@@ -3116,7 +3120,7 @@ _PC_WORDS = {
     "CONT": "continue in good standing (CONT)",
     "FECR": "continue only on conditions set by the FEC (FECR)",
     "QUAL": "qualify for your degree (QUAL)",
-    "RENN": "not be eligible to continue (RENN)",
+    "RENN": "not be eligible to continue (RENN), if the FEC so decides",
 }
 
 
@@ -3172,7 +3176,7 @@ def recommendation_text(basis: Dict[str, Any], code: str) -> str:
                 lines.append(f"That means you need to pass {'it' if len(supps) == 1 else 'all of them'}.")
         lines.append(f"If you pass {'it' if len(supps) == 1 else 'all of them'}, you will {_PC_WORDS.get(after, after)}." if after else "")
         if fail == "RENN":
-            lines.append("If you do not reach that total, you will not be eligible to continue (RENN). Because these results decide whether you may continue, "
+            lines.append("If you do not reach that total, the FEC can decide that you are not eligible to continue (RENN). Because these results decide whether you may continue, "
                          "you must also lodge a readmission appeal now, in case you do not pass: appeal to a Faculty Readmission Appeal Committee (RAC), using the RAC Service Request in PeopleSoft Self Service, by that faculty's deadline. Late appeals are not accepted, and the RAC's decision is final.")
         elif fail:
             lines.append(f"If you do not reach that total, you will {_PC_WORDS.get(fail, fail)}, and I will send you the conditions.")

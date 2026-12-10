@@ -19,7 +19,7 @@ wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
 assert wb.sheetnames == ["Progression_Form", "Notes"] and wb["Progression_Form"].max_row == 3
 print("OK")
 c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
-assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "not be eligible to continue (RENN)" in c and "\u2014" not in c
+assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "not eligible to continue (RENN)" in c and "\u2014" not in c
 pl = tri["ABCDEF001"]["form_basis"]["plan_next_year"]
 assert pl["s1_credits"] <= pl["max_sem"] and pl["s2_credits"] <= pl["max_sem"] and pl["credits"] <= pl["max_year"]
 assert "EEE4022F" not in pl["S1"] + pl["S2"]
@@ -74,7 +74,7 @@ def _rec(i, code=None):
 fecp = _rec("SUPPAA001")[REC]
 assert "MAM2084S" in fecp and "at least 16 more credits" in fecp and "(FECR)" in fecp, fecp
 supp = _rec("SUPPBB002")[REC]
-assert "not be eligible to continue (RENN)" in supp and "lodge a readmission appeal now" in supp, supp
+assert "not eligible to continue (RENN)" in supp and "lodge a readmission appeal now" in supp, supp
 lrnn = _rec("LRNNCC003")
 assert "half the usual credits: 56" in lrnn[REC] and "(LRNN)" in lrnn[REC], lrnn[REC]
 assert lrnn["FECC or FECR concession text"] == ""

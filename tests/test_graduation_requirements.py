@@ -80,3 +80,19 @@ row = next(c for c in r["audit"]["current_year_courses"] if c["course"] == "EEE2
 assert row["status"] == "Registered (In Progress, GIP)", row
 assert "EEE2045F" not in r["audit"]["standing"]["failed_current_year"]
 print("OK GIP")
+
+# Result symbols (UCT "Explanation of Codes and Symbols Used"): SF, AB, DPR, INC and UF SM are
+# fails; FS, DE, OS, OSS, GIP, LOA, ATT and EXC are not current-year fails.
+rows = [("EEE2045F", "47", "SF"), ("EEE2046F", "AB", "AB"), ("MAM2083F", "DPR", "DPR"),
+        ("MEC1003F", "INC", "INC"), ("MEC1009F", "30", "UF SM"), ("EEE2044S", "46S", "FS"),
+        ("EEE2047S", "DE", "DE"), ("EEE2048S", "OS", "OS"), ("MAM2084S", "ATT", "ATT"), ("PHY2010S", "EXC", "EXC")]
+r = json.loads(a.run_student_planner_audit(json.dumps({
+    "program": "EB011", "first_eee_reg": 2025, "current_year": 2026, "gpa": 60,
+    "courses": [{"course": c, "yt": 2025, "perc": "60", "symbol": "3"} for c in Y1]
+             + [{"course": c, "yt": 2026, "perc": p, "symbol": s} for c, p, s in rows]})))
+failed = set(r["audit"]["standing"]["failed_current_year"])
+assert failed == {"EEE2045F", "EEE2046F", "MAM2083F", "MEC1003F", "MEC1009F"}, failed
+lab = {c["course"]: c["status"] for c in r["audit"]["current_year_courses"]}
+assert lab["MAM2084S"] == "Attended (no credit)" and lab["PHY2010S"] == "Credit excluded (EXC)", lab
+assert lab["EEE2044S"].startswith("Pending") and lab["EEE2045F"] == "Failed", lab
+print("OK result symbols")

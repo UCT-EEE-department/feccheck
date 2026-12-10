@@ -58,6 +58,23 @@ def is_completed_record(record: Dict[str, Any]) -> bool:
     last_pcode = str(ys.iloc[-1].get('pcode', '')).strip().upper()
     return last_pcode == 'QUAL'
 
+
+# Local change (Dec 2026): result symbols that count as a fail in the current year,
+# from UCT's "Explanation of Codes and Symbols Used" (G26): F, FS->SF, A SF, UF SM,
+# DPR, AB and INC count as fails; EXA converts to AB. Fred's check used only symbol F
+# or mark UF, so an SF, AB, DPR or INC row was not listed as failed.
+FAIL_SYMBOLS = {'F', 'SF', 'A SF', 'DPR', 'AB', 'INC', 'UF', 'SM', 'UF SM', 'EXA'}
+NOT_FAILED_YET = {'FS', 'DE', 'OS', 'OSS', 'GIP', 'LOA', 'ATT', 'EXC'}
+
+
+def current_year_failed_mask(srec_df, cyear):
+    perc = srec_df['perc'].astype(str).str.strip().str.upper()
+    sym = srec_df['symbol'].astype(str).str.strip().str.upper()
+    num = pd.to_numeric(perc, errors='coerce')
+    pending = sym.isin(NOT_FAILED_YET) | perc.isin(NOT_FAILED_YET) | perc.str.match(r'^[0-9.]+S$', na=False)
+    failed = sym.isin(FAIL_SYMBOLS) | perc.isin(FAIL_SYMBOLS) | ((num < 50) & ~pending)
+    return (srec_df['yt'] == cyear) & failed & ~pending
+
 class FECCheck:
     def __init__(self, data_or_fname: InputType, ufname: Optional[str] = None, phase: str = 'eoy-exam', include_completed: bool = False):
         """
@@ -1055,7 +1072,7 @@ class FECCheck:
         cmissing = qres['tcert'][ii]['Req'].tolist()
         
         # Courses failed current year (symbol 'F' or percentage 'UF')
-        pip_failed = (srec_df['yt'] == cyear) & ((srec_df['symbol'] == 'F') | (srec_df['perc'] == 'UF'))
+        pip_failed = current_year_failed_mask(srec_df, cyear)
         nfcy = pip_failed.sum()
         ccyfailed = srec_df[pip_failed]['course'].tolist()
         
@@ -1189,7 +1206,7 @@ class FECCheck:
         cmissing = tcert_df[ii]['Req'].tolist()
         
         # Courses failed current year
-        pip_failed = (srec_df['yt'] == cyear) & ((srec_df['symbol'] == 'F') | (srec_df['perc'] == 'UF'))
+        pip_failed = current_year_failed_mask(srec_df, cyear)
         
         nfcy = pip_failed.sum()
         cfcy = ','.join(srec_df[pip_failed]['course'].tolist())
@@ -1380,6 +1397,9 @@ class FECCheck:
         is_perc_blank = (srecr_clean == '') | (srecr_clean == 'nan') | (srecr_clean == '<NA>') | (srec_df['perc'].isna())
         is_sym_blank = (symbolr_clean == '') | (symbolr_clean == 'nan') | (symbolr_clean == '<NA>') | (srec_df['symbol'].isna())
         is_in_progress = is_perc_blank & is_sym_blank
+        # Local change: GIP (multi-year course, result in a later year), LOA, ATT and EXC are not fails
+        _nf = {'GIP', 'LOA', 'ATT', 'EXC'}
+        is_in_progress = is_in_progress | srecr_clean.str.upper().isin(_nf) | symbolr_clean.str.upper().isin(_nf)
         
         # 5. Failed mask: not passed, not practical, and not in progress
         failed_mask = ~pip_passed & ~is_prac & ~is_in_progress
@@ -1438,7 +1458,7 @@ class FECCheck:
             if course in awarded_supps:
                 continue
             # Rule 4: We do not grant AA for a course if the student got DP Refused (DPR) for it in the current year
-            has_dpr = not srec_df[(srec_df['course'] == course) & (srec_df['yt'] == cyear) & (srec_df['symbol'] == 'DPR')].empty
+            has_dpr = not srec_df[(srec_df['course'] == course) & (srec_df['yt'] == cyear) & ((srec_df['symbol'].astype(str).str.strip() == 'DPR') | (srec_df['perc'].astype(str).str.strip() == 'DPR'))].empty
             if has_dpr:
                 continue
                 
