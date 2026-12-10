@@ -202,6 +202,7 @@
           <button class="primary small" id="deptStatsBtn" style="background:#334155;" onclick="exportDepartmentStats()" disabled title="Counts for the HoD report to the FEC: standing by programme, qualifiers with FCH/HONS, credits passed and registered, supps pending, N+1, levels. All EEE students in the CRS; no names or numbers.">📈 Department Statistics (.xlsx)</button>
           <button class="secondary small" onclick="document.getElementById('sessionRecoverInput').click()" title="Recover or merge decisions from an exported .xlsx Excel file or .json session backup">📂 Recover / Merge (.xlsx / .json)</button>
           <button class="secondary small" id="backupJsonBtn" onclick="downloadSessionBackupJson()" title="Download an instant lightweight .json snapshot of all saved decisions and your current position">💾 Backup (.json)</button>
+          <button class="secondary small" id="clearSessionBtn" onclick="clearSavedSession()" style="color:#991b1b;" title="Delete everything this page has saved in this browser: the loaded CRS, saved results, decisions, notes and resume position">🗑 Clear Saved Session</button>
         </div>
       </div>
       <details style="margin-top:0.45rem; font-size:0.85rem;">
@@ -410,7 +411,7 @@
     </div>
   </main>
 
-  <script src="./gradreqs.js?v=20261210elec4"></script>
-  <script src="./fec.js?v=20261210elec4"></script>
+  <script src="./gradreqs.js?v=20261210elec5"></script>
+  <script src="./fec.js?v=20261210elec5"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@ const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
 const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
-const CACHE_SCHEMA_VER = "v8_20261210elec4"; // local: carries the page version, so each update (which bumps the version) rebuilds saved plans and texts
+const CACHE_SCHEMA_VER = "v8_20261210elec5"; // local: carries the page version, so each update (which bumps the version) rebuilds saved plans and texts
 const LOA_CODES = new Set(["LEAV", "LCNT", "LECR", "LFCC", "LECP", "LQUA", "LRCC", "LRNN", "LSUP"]);
 
 const LENS_INFO = {
@@ -115,6 +115,7 @@ let failOverrides = new Set();
 let convenorDecisions = {};
 let pendingRestoredSession = null;
 let suppressSessionSave = false;
+let sessionCleared = false; // local: set by clearSavedSession, stops every later save
 
 function escapeHtml(s) {
   return String(s ?? "")
@@ -187,6 +188,7 @@ function openCrsDb() {
 }
 
 async function saveCrsToIdb(meta) {
+  if (sessionCleared) return;
   try {
     const db = await openCrsDb();
     await new Promise((res) => {
@@ -213,6 +215,7 @@ async function loadCrsFromIdb() {
 }
 
 async function saveTriageToIdb(cacheKey, byIdObj) {
+  if (sessionCleared) return;
   if (!cacheKey) return;
   try {
     const db = await openCrsDb();
@@ -254,6 +257,7 @@ function decisionSlotKey(cid) {
 }
 
 async function idbPutKey(key, val) {
+  if (sessionCleared) return;
   try {
     const db = await openCrsDb();
     await new Promise((res) => {
@@ -311,7 +315,7 @@ function updateSessionSavePill(lastSavedIso) {
 }
 
 function persistSessionState() {
-  if (suppressSessionSave) return;
+  if (suppressSessionSave || sessionCleared) return;
   const nowIso = new Date().toISOString();
   const curStudent = (currentPos >= 0 && currentPos < filteredIndices.length)
     ? parsedStudents[filteredIndices[currentPos]]?.campusId || ""
@@ -357,6 +361,39 @@ async function loadConvenorDecisions() {
 
   updateSessionSavePill(uiLoaded?.savedAt || null);
   updateExportBtnLabel();
+}
+
+// local: one button that clears everything this page keeps in the browser (Robyn, 10 Dec 2026)
+async function clearSavedSession() {
+  const n = countAllDecisions();
+  const msg = "Clear everything this page has saved in this browser?\n\n"
+    + "This deletes the loaded CRS, the saved results, the resume position"
+    + (n ? ` and your ${n} saved decision(s) and note(s)` : "") + ".\n"
+    + (n ? "Click Cancel and use Backup (.json) first if you want to keep your decisions.\n" : "")
+    + "\nAfterwards, load the CRS (and the deltas file) again.";
+  if (!window.confirm(msg)) return;
+  sessionCleared = true;
+  suppressSessionSave = true;
+  try {
+    triageRunToken++;
+    if (fecWorker) { fecWorker.terminate(); fecWorker = null; }
+  } catch (_) {}
+  try {
+    localStorage.removeItem(DECISIONS_KEY);
+    localStorage.removeItem(UI_SESSION_KEY);
+  } catch (_) {}
+  try {
+    const db = await openCrsDb();
+    await new Promise((res) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => res();
+      tx.onerror = () => res();
+      tx.onabort = () => res();
+    });
+    db.close();
+  } catch (_) {}
+  location.reload();
 }
 
 function showSessionBanner(htmlMsg) {
@@ -1051,7 +1088,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210elec4";
+    const v = "?v=20261210elec5";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },
@@ -1078,7 +1115,7 @@ import advise_student
     }
 
     pyodideReady = true;
-    pill.textContent = "FECCheck Ready ✓ (version 20261210elec4)";
+    pill.textContent = "FECCheck Ready ✓ (version 20261210elec5)";
     pill.className = "pill ok";
     updateExportBtnLabel();
 
@@ -1375,7 +1412,7 @@ function updateProcessAllBtn(progressText) {
 
 function ensureFecWorker() {
   if (fecWorker) return fecWorker;
-  fecWorker = new Worker("./fec-worker.js?v=20261210elec4"); // local: versioned, so a cached older worker is never reused
+  fecWorker = new Worker("./fec-worker.js?v=20261210elec5"); // local: versioned, so a cached older worker is never reused
   fecWorker.onmessage = async (ev) => {
     const msg = ev.data || {};
     if (msg.runId !== triageRunToken) return;

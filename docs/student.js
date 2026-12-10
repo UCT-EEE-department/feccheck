@@ -96,7 +96,7 @@ async function initStudentEngine() {
     pill.textContent = "Loading EEE Rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210elec4";
+    const v = "?v=20261210elec5";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },
@@ -121,7 +121,7 @@ import advise_student
     populateDatalist();
 
     pyodideReady = true;
-    pill.textContent = "Planner Ready ✓ (version 20261210elec4)";
+    pill.textContent = "Planner Ready ✓ (version 20261210elec5)";
     pill.className = "pill ok";
 
     await refreshChecklistAndRun();
