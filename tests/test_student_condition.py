@@ -40,3 +40,20 @@ assert r3["audit"]["standing"]["fec_decision_pc"] == "RENN"
 assert not r3["condition_check"]["has_condition"] and r3["condition_check"]["summary"] == ""
 assert run({}, [])["audit"]["standing"]["fec_decision_pc"] == "FECR"
 print("student condition OK")
+
+# --- N+1 pace (Robyn, 10 Dec 2026): limits rise to the pace, never above 160 ---
+l = a.np1_limits(140, 1, 2)
+assert l["max_year"] == 140 and l["max_sem"] == 70 and l["raised"]
+l = a.np1_limits(300, 1, 2)
+assert l["max_year"] == 160 and l["out_of_reach"]
+l = a.np1_limits(200, 3, 4)
+assert l["max_year"] == 120 and l["max_sem"] == 60 and not l["raised"]
+# ASPECT first-year student: plenty of time, guideline limits stand
+asp = json.loads(a.run_student_planner_audit(json.dumps({
+    "program": "EB811", "first_eee_reg": 2026, "current_year": 2026, "gpa": 60,
+    "courses": [{"course": c, "yt": 2026, "perc": "PA", "symbol": "PA"} for c in ["MAM1023F", "MAM1024S", "PHY1014F", "PHY1015S", "EEE1009S"]]
+             + [{"course": "EEE1008F", "yt": 2026, "perc": "UF", "symbol": "F"}],
+    "propose_courses": [], "condition": {}})))
+cc = asp["condition_check"]
+assert cc["max_year"] == 120 and cc["np1"]["limit"] == "N+1" and cc["np1"]["years"] == 5, cc["np1"]
+print("N+1 limits OK")

@@ -2102,8 +2102,12 @@ def student_condition_check(condition: Dict[str, Any], audit: Dict[str, Any], st
         except (TypeError, ValueError):
             return default
 
-    max_year = _num(condition.get("max_year"), float(GUIDE_MAX_YEAR_CREDITS))
-    max_sem = _num(condition.get("max_sem"), float(GUIDE_MAX_SEM_CREDITS))
+    st_need = _need_credits({"rcurcr": s.get("rcurcr") or 560, "totalcr": s.get("totalcr") or 0,
+                             "cmissing": audit["certification"].get("cmissing_raw") or []})[0]
+    lim = np1_limits(st_need, int(s.get("rem_years_np1") or 0), int(s.get("rem_years_np2") or 0))
+    caps_from_letter = str(condition.get("max_year") or "").strip() != ""
+    max_year = _num(condition.get("max_year"), lim["max_year"])
+    max_sem = _num(condition.get("max_sem"), lim["max_sem"])
     must = [str(c).strip().upper() for c in (condition.get("must_pass") or []) if str(c).strip()]
     # FB8.10(c) returning-student threshold (2026 EBE Handbook), the usual FECR condition
     thr = (96 if rcurcr >= 576 else 92) if aspect else (116 if rcurcr >= 576 else 112)
@@ -2164,6 +2168,19 @@ def student_condition_check(condition: Dict[str, Any], audit: Dict[str, Any], st
                              "text": f"You must pass at least {target:.0f} of your {total:.0f} planned credits"
                                      + (f", so you can fail at most {spare:.0f} credits and still meet the condition." if spare > 0.5
                                         else ", so you need to pass every course in the plan.")})
+    if lim["pace"] > 0:
+        if lim["raised"] and not caps_from_letter:
+            msgs.append({"level": "info",
+                         "text": f"Limits raised to {max_year:.0f} a year and {max_sem:.0f} a semester: you need about {lim['pace']:.0f} credits a year to finish within {lim['limit']}."})
+        if caps_from_letter and max_year + 0.5 < lim["pace"]:
+            msgs.append({"level": "warn",
+                         "text": f"Your condition allows {max_year:.0f} credits a year, but finishing within {lim['limit']} needs about {lim['pace']:.0f}. Ask your convener how this affects your time limit."})
+        if prop and total + 0.5 < lim["pace"]:
+            msgs.append({"level": "warn",
+                         "text": f"Your plan has {total:.0f} credits, below the {lim['pace']:.0f} a year you need to finish within {lim['limit']} ({lim['years']} year(s) left, {st_need:.0f} credits outstanding)."})
+        if plan["credits"] + 0.5 < lim["pace"]:
+            msgs.append({"level": "warn",
+                         "text": f"Prerequisites and the timetable allow about {plan['credits']:.0f} credits next year, below the {lim['pace']:.0f} a year needed to finish within {lim['limit']}. Talk to your convener."})
     if target > 0 and plan["credits"] + 0.5 < target:
         msgs.append({"level": "warn",
                      "text": f"The most this tool can fit within the rules is {plan['credits']:.0f} credits, below the {target:.0f} you must pass. "
@@ -2189,6 +2206,8 @@ def student_condition_check(condition: Dict[str, Any], audit: Dict[str, Any], st
         "summary": summary,
         "suggested_plan": plan,
         "earlier_defaults": int(condition.get("earlier_defaults") or 0),
+        "np1": lim,
+        "credits_outstanding": st_need,
     }
 
 
@@ -2389,8 +2408,13 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
         srecp_df, _ = feco.getsrecp(strec["srec"])
         passed = set(srecp_df["course"].astype(str).str.strip().str.upper())
         attempted = set(strec["srec"]["course"].astype(str).str.strip().str.upper())
+        _N = 5 if aspect else 4
+        _need = _need_credits({"rcurcr": pcs["rcurcr"], "totalcr": pcs["totalcr"], "cmissing": pcs["cmissing"]})[0]
+        lim = np1_limits(_need, _N + 1 - int(pcs["eedur"]), _N + 2 - int(pcs["eedur"]))
         plan = plan_next_year(passed, list(pcs["cmissing"]), program, int(pcs["yfdreg"]),
+                              max_year=int(lim["max_year"]), max_sem=int(lim["max_sem"]),
                               attempted=attempted, rcurcr=int(pcs["rcurcr"]))
+        plan["np1"] = lim
     except Exception as exc:  # never let planning break the FEC page
         plan = {"error": str(exc)}
     srec_df = strec["srec"]
@@ -2420,6 +2444,8 @@ def _form_basis(feco: FECCheck, strec: Dict[str, Any], cpcs: Dict[str, Any], pcr
         "N": 5 if aspect else 4,
         "aspect": aspect,
         "eedur": int(pcs["eedur"]),
+        "yfdreg": int(pcs["yfdreg"]),
+        "tfer": int(pcs["tfer"]),
         "totalcr": float(pcs["totalcr"]),
         "rcurcr": int(pcs["rcurcr"]),
         "ccrp": float(pcs["ccrp"]),
@@ -2458,27 +2484,55 @@ def _need_credits(basis: Dict[str, Any]) -> Tuple[float, List[str]]:
     return max(gap, core_cr), core
 
 
+_NUM_WORDS = {0: "no", 1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven",
+              8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve"}
+
+
+def _words(n: int) -> str:
+    return _NUM_WORDS.get(int(n), str(int(n)))
+
+
+# Projection workload in the Department's N+1/N+2 wording (Yunus Abdul Gaffar's examples,
+# Dec 2026): up to 128 credits a year on a four-year programme, 120 on ASPECT.
+PROJECTION_CREDITS_PER_YEAR = {"four-year": 128, "aspect": 120}
+
+
 def _limit_text(basis: Dict[str, Any], which: int) -> str:
-    """Text for N+1 (which=1) or N+2 (which=2)."""
-    N, eedur, cyear = basis["N"], basis["eedur"], basis["cyear"]
+    """N+1 (which=1) or N+2 (which=2) text in the Department's wording (Yunus Abdul Gaffar,
+    Dec 2026): Yes/No on current results, then the projection at the Department's yearly
+    workload. Years are counted as FECCheck counts them (years registered in EEE)."""
+    N, eedur = int(basis["N"]), int(basis["eedur"])
     need, core = _need_credits(basis)
+    aspect = bool(basis.get("aspect"))
+    per_year = float(PROJECTION_CREDITS_PER_YEAR["aspect" if aspect else "four-year"])
+    more = int(np.ceil(need / per_year)) if need > 0 else 0
+    total = eedur + more
     lim = N + which
-    rem = lim - eedur
-    tag = f"N+{which}"
-    head = f"Year {eedur} in EEE (N={N}, {'ASPECT' if basis['aspect'] else 'four-year'}; FECCheck year count)."
-    if need <= 0 and not core:
-        return f"{head} No credits outstanding."
-    if core:
-        head += f" Core still outstanding: {', '.join(core)}."
-    if rem > 0:
-        pace = max(float(basis["np1crpy"] if which == 1 else basis["np2crpy"]), need / rem)
-        normal = basis["rcurcr"] / N
-        verdict = "within a normal year's load" if pace <= normal + 0.5 else "more than a normal year's load"
-        return (f"{head} {tag} ends {cyear + rem}: {need:.0f} cr outstanding over {rem} more year(s), "
-                f"{pace:.0f} cr a year ({verdict} of about {normal:.0f} cr).")
-    if rem == 0:
-        return f"{head} {tag} is reached in {cyear} with {need:.0f} cr outstanding, so the {tag} limit is not met."
-    return f"{head} Past {tag} (it ended in {cyear + rem}) with {need:.0f} cr outstanding."
+    yes = total <= lim
+    over = total - N
+    label = "N" if over <= 0 else f"N+{over}"
+    prog = basis.get("program") or ("the ASPECT programme" if aspect else "the programme")
+    first = basis.get("yfdreg")
+    yrs = f"{_words(eedur)} year{'s' if eedur != 1 else ''}"
+    parts = [f"{'Yes' if yes else 'No'} on current results."]
+    parts.append((f"The student first registered in {prog} in {first}" if first else "The student")
+                 + f" and has completed {yrs} of registration in the programme.")
+    transfer = int(basis.get("tfer") or 0) in (1, 2)
+    remain = (f"at least {need:.0f} credits remain" + (f", including {', '.join(core)}" if core and
+              float(basis["rcurcr"]) - float(basis["totalcr"]) < need else "")) if need > 0 else "no credits remain"
+    parts.append(f"{'Including recognised transfer credits, ' if transfer else ''}{float(basis['totalcr']):.0f} credits count towards the degree and {remain}.")
+    if need <= 0:
+        return " ".join(parts)
+    head = f"At up to {per_year:.0f} credits per year, the student would need {_words(more)} more year{'s' if more != 1 else ''}, giving a projected total of {_words(total)} registered years"
+    if which == 1:
+        parts.append(f"{head} ({label}).")
+        if not yes and lim - eedur > 0:
+            pace = float(np.ceil(need / (lim - eedur)))
+            if pace <= 160:
+                parts.append(f"Finishing within N+1 would need about {pace:.0f} credits a year.")
+    else:
+        parts.append(f"{head}, {'within' if yes else 'beyond'} the N+2 limit of {_words(lim)} years.")
+    return " ".join(parts)
 
 
 # Courses replaced by a newer code for registration (from the curriculum equivalences;
@@ -2503,6 +2557,26 @@ def _course_list(codes: List[str]) -> str:
 # register for no more than 120 credits a year and 60 in either semester. Not a Handbook rule.
 GUIDE_MAX_YEAR_CREDITS = 120
 GUIDE_MAX_SEM_CREDITS = 60
+
+
+def np1_limits(need: float, rem_np1: int, rem_np2: int,
+               base_year: float = GUIDE_MAX_YEAR_CREDITS, base_sem: float = GUIDE_MAX_SEM_CREDITS) -> Dict[str, Any]:
+    """Credit limits that still let the student finish within N+1 (Robyn, 10 Dec 2026).
+    The Department's guideline (120 a year, 60 a semester) is the base. Where finishing by
+    N+1 needs a faster pace, the yearly limit rises to that pace and the semester limit to
+    half of it. Past N+1, the N+2 pace is used instead."""
+    if rem_np1 > 0:
+        years, limit = rem_np1, "N+1"
+    elif rem_np2 > 0:
+        years, limit = rem_np2, "N+2"
+    else:
+        years, limit = 1, "past N+2"
+    pace = float(np.ceil(max(0.0, need) / years)) if need > 0 else 0.0
+    # Never above 160 a year: the student planner's own overload line (HoD concession above it)
+    max_year = min(max(float(base_year), pace), max(float(base_year), 160.0))
+    max_sem = max(float(base_sem), float(np.ceil(max_year / 2.0)))
+    return {"max_year": max_year, "max_sem": max_sem, "pace": pace, "years": years, "limit": limit,
+            "raised": max_year > float(base_year), "out_of_reach": pace > max_year}
 _NO_PLAN = {"EEE1000X", "EEE3000X", "COMPSTUD"}
 # 2027 repeat courses that run in the other semester (Robyn's course planner, planner_rules.json,
 # from the 2027 draft test timetable). Used only for a course the student has attempted before.
@@ -2749,6 +2823,9 @@ def concession_instruction(basis: Dict[str, Any], code: str) -> str:
         lines.append(f"Register for no more than {plan.get('max_year', GUIDE_MAX_YEAR_CREDITS)} credits for the year "
                      f"and no more than {plan.get('max_sem', GUIDE_MAX_SEM_CREDITS)} credits in either semester.")
         lines.append("Register for your outstanding courses from the lowest curriculum year first.")
+        _np1 = plan.get("np1") or {}
+        if _np1.get("raised"):
+            lines.append(f"The limit is above the usual 120 credits because you need about {_np1['pace']:.0f} credits a year to finish within {_np1['limit']}.")
         lines.append("Register for these courses:" if planned <= target + 0.5 else "We suggest these courses:")
     if s1:
         lines.append(_sem_sentence("Semester 1", s1, float(plan.get("s1_credits") or 0)))
@@ -2964,7 +3041,7 @@ def generate_progression_form_base64(payload_json: str) -> str:
         "Code meanings follow UCT's Glossary of Higher Education Planning Terms (Academic Standing Codes): RENN academically not eligible to continue, SUPP continue if supp/DE exams passed and must appeal in case they are failed, RACC concession (RAC) to continue in the same faculty and programme. The L and DJ combined codes are not defined there; FECCheck maps them to the plain codes.",
         "SUPP, RENN or LRNN recommendation text: a DRAFT for the supplementary codes SUPP, FECP, LSUP, LECP, DJPS and DJPB, the exclusion codes RENN, LRNN and DJPR, and the RAC concession codes RACC and LRCC (with the one-year plan as the conditions). DJPN and RUSR are left blank because their meaning is not defined in FECCheck. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
         "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
-        "N+1 and N+2: filled for RENN and for codes that could still end in RENN (SUPP, FECP, LECR, LRCC, LRNN, LSUP, LECP, DJPR, DJCR). Years in EEE are counted as FECCheck counts them, from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 and N+2 but never changes a code because of them.",
+        "N+1 and N+2: filled for RENN and for codes that could still end in RENN, in the Department's wording (Yunus Abdul Gaffar's examples): Yes or No on current results, the year of first registration, years registered, credits counted and remaining (including a missing core course), and the projection at up to 128 credits a year (120 for ASPECT). Years are counted as FECCheck counts them. FECCheck shows N+1 and N+2 but never changes a code because of them.",
     ]:
         notes.append([line])
     notes.column_dimensions["A"].width = 140

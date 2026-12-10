@@ -96,7 +96,7 @@ async function initStudentEngine() {
     pill.textContent = "Loading EEE Rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210cond";
+    const v = "?v=20261210np1";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -370,8 +370,8 @@ function readCondition() {
     code: v("stuCondCode"),
     min_credits: v("stuCondMin"),
     must_pass: v("stuCondMust").split(/[\s,;]+/).map((x) => x.toUpperCase()).filter(Boolean),
-    max_year: v("stuCondMaxYear") || "120",
-    max_sem: v("stuCondMaxSem") || "60",
+    max_year: v("stuCondMaxYear"),
+    max_sem: v("stuCondMaxSem"),
     earlier_defaults: Number(v("stuCondEarlier") || 0)
   };
 }
@@ -381,8 +381,8 @@ function writeCondition(c) {
   set("stuCondCode", c.code || "");
   set("stuCondMin", c.min_credits || "");
   set("stuCondMust", (c.must_pass || []).join(", "));
-  set("stuCondMaxYear", c.max_year || "120");
-  set("stuCondMaxSem", c.max_sem || "60");
+  set("stuCondMaxYear", (c.max_year && c.max_year !== "120") ? c.max_year : "");
+  set("stuCondMaxSem", (c.max_sem && c.max_sem !== "60") ? c.max_sem : "");
   set("stuCondEarlier", String(c.earlier_defaults || 0));
 }
 
@@ -408,7 +408,7 @@ function renderConditionBox() {
   const cc = lastPlannerResult?.condition_check;
   if (!cc || cc.error) { box.innerHTML = cc?.error ? `<div class="banner warn">${escapeHtml(cc.error)}</div>` : ""; return; }
   const sp = cc.suggested_plan || {};
-  const lvl = { err: "err", warn: "warn", ok: "ok" };
+  const lvl = { err: "err", warn: "warn", ok: "ok", info: "info" };
   const msgs = (cc.messages || []).map((m) => `<div class="banner ${lvl[m.level] || "info"}" style="margin:0.25rem 0;">${escapeHtml(m.text)}</div>`).join("");
   const sem = (lab, arr, cr) => (arr && arr.length) ? `<div><strong>${lab}:</strong> ${arr.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")} (${cr} cr)</div>` : "";
   const deferred = (sp.deferred || []).map((d) => `<li><code>${escapeHtml(d.course)}</code>: ${escapeHtml(d.reason)}</li>`).join("");
@@ -614,7 +614,7 @@ async function autoPickStudentCores() {
     proposedSet.clear();
     let crSum = 0;
     for (const chk of pv.course_checks) {
-      if (chk.prereqs_ok && !chk.already_satisfied && chk.course !== "EEE4022F" && crSum + chk.credits <= (Number(document.getElementById("stuCondMaxYear")?.value) || 120)) {
+      if (chk.prereqs_ok && !chk.already_satisfied && chk.course !== "EEE4022F" && crSum + chk.credits <= (Number(lastPlannerResult.condition_check?.max_year) || 120)) {
         proposedSet.add(chk.course);
         crSum += chk.credits;
       }
@@ -659,11 +659,11 @@ function renderStudentPlanTab() {
   let meterMsg = pv.total_proposed_credits === 0
     ? "Tick courses on the left (or click Auto-Pick Eligible Cores) to test your registration plan."
     : "Good balanced load—check prerequisites and timetable grid below.";
-  const capY = Number(document.getElementById("stuCondMaxYear")?.value) || 120;
-  const capS = Number(document.getElementById("stuCondMaxSem")?.value) || 60;
+  const capY = Number(lastPlannerResult.condition_check?.max_year) || 120;
+  const capS = Number(lastPlannerResult.condition_check?.max_sem) || 60;
   if (pv.total_proposed_credits > capY || pv.s1_credits > capS || pv.s2_credits > capS + (proposedSet.has("EEE4022S") ? 12 : 0)) {
     meterCls = "warn";
-    meterMsg = `Over the Department's guideline (or your condition) of ${capY} credits a year and ${capS} a semester. Talk to your convener before registering for more.`;
+    meterMsg = `Over your limit of ${capY} credits a year and ${capS} a semester (Department guideline, your condition, or your N+1 pace). Talk to your convener before registering for more.`;
   }
   if (pv.total_proposed_credits > 160) {
     meterCls = "warn";

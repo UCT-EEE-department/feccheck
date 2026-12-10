@@ -8,7 +8,7 @@ tri = json.loads(a.run_browser_cohort_triage(crs, "eoy-exam", ""))["by_id"]
 f1 = a.progression_form_fields(tri["ABCDEF001"]["form_basis"], "FECR")
 assert f1["FECC or FECR concession text"].startswith("DRAFT") and not f1["N+1 information when the RENN decision is made"]
 f2 = a.progression_form_fields(tri["ABCDEF002"]["form_basis"], "RENN")
-assert "N+1 ends 2030" in f2["N+1 information when the RENN decision is made"] and f2["Distinction Y/N"] == "N"
+assert "six registered years (N+2). Finishing within N+1 would need about 131 credits a year." in f2["N+1 information when the RENN decision is made"] and f2["Distinction Y/N"] == "N"
 b = dict(tri["ABCDEF001"]["form_basis"], hons_now="FCH")
 assert a.progression_form_fields(b, "QUAL")["FCH Y/N"] == "Y"
 assert a.progression_form_fields(dict(b, finalist_if_all_passed=True), "SUPP")["Finalist Yes/No"] == "Yes"
@@ -21,14 +21,20 @@ print("OK")
 c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
 assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "not be eligible to continue (RENN)" in c and "\u2014" not in c
 pl = tri["ABCDEF001"]["form_basis"]["plan_next_year"]
-assert pl["s1_credits"] <= 60 and pl["s2_credits"] <= 60 and pl["credits"] <= 120
+assert pl["s1_credits"] <= pl["max_sem"] and pl["s2_credits"] <= pl["max_sem"] and pl["credits"] <= pl["max_year"]
 assert "EEE4022F" not in pl["S1"] + pl["S2"]
 fin = dict(tri["ABCDEF001"]["form_basis"], totalcr=520.0, cmissing=["EEE4022F"], ccyfailed=["EEE4022F"],
            plan_next_year=a.plan_next_year({"EEE3099S", "EEE4117F", "EEE4118F", "EEE4119F"}, ["EEE4022F"], "EB011", 2023, attempted={"EEE4022F"}))
 c2 = a.concession_instruction(fin, "FECC")
 assert "EEE4022S" in c2 and "EEE4022F" not in c2 and "If you do not pass it" in c2
 pb = tri["ABCDEF002"]["form_basis"]["plan_next_year"]
-assert "PHY1015F" in pb["S1"] and "PHY1015F" in pb["repeat_courses_used"]
+# The N+1 pace (524 cr over 4 years = 131 a year) raises the limits, so PHY1013S fits in
+# Semester 2; with the plain 120/60 limits it goes to its repeat course PHY1015F in Semester 1.
+assert pb["np1"]["raised"] and pb["max_year"] == 131
+assert "PHY1013S" in pb["S2"] or ("PHY1015F" in pb["S1"] and "PHY1015F" in pb["repeat_courses_used"])
+p120 = a.plan_next_year(set(), ["PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"], "EB011", 2026,
+                        attempted={"PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"})
+assert p120["s1_credits"] <= 60 and p120["s2_credits"] <= 60
 print("OK concession")
 rows = [{"program": v["program"], "decision": "", "triage": v} for v in tri.values()]
 st = a.department_stats(rows)
@@ -98,6 +104,18 @@ ab = json.loads(a.run_browser_cohort_triage(
 assert ab["totalcr"] >= ab["rcurcr"] and ab["cmissing"] == ["EEE4022S"]
 assert a._need_credits(ab)[0] == 40
 t = a.progression_form_fields(ab, "RENN")["N+1 information when the RENN decision is made"]
-assert "No credits outstanding" not in t and "EEE4022S" in t and "40 cr outstanding" in t, t
+assert "No credits remain" not in t and "at least 40 credits remain, including EEE4022S" in t, t
+# Department wording (Yunus Abdul Gaffar's examples, Dec 2026)
+y = {"N": 4, "eedur": 3, "aspect": False, "yfdreg": 2024, "program": "EB022", "tfer": 2,
+     "rcurcr": 584, "totalcr": 438, "cmissing": []}
+assert a._limit_text(y, 1) == ("Yes on current results. The student first registered in EB022 in 2024 and has completed three years "
+    "of registration in the programme. Including recognised transfer credits, 438 credits count towards the degree and at least "
+    "146 credits remain. At up to 128 credits per year, the student would need two more years, giving a projected total of five "
+    "registered years (N+1)."), a._limit_text(y, 1)
+assert a._limit_text(y, 2).endswith("giving a projected total of five registered years, within the N+2 limit of six years.")
+y = {"N": 5, "eedur": 6, "aspect": True, "yfdreg": 2021, "program": "EB811", "rcurcr": 576, "totalcr": 472, "cmissing": []}
+assert a._limit_text(y, 1).startswith("No on current results.") and "At up to 120 credits per year" in a._limit_text(y, 1)
+assert "seven registered years (N+2)" in a._limit_text(y, 1)
+assert a._limit_text(y, 2).startswith("Yes on current results.")
 assert "EEE4022S" in a.progression_form_fields(ab, "FECR")["FECC or FECR concession text"]
 print("absent project OK")
