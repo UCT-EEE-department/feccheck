@@ -798,7 +798,7 @@ async function exportProgressionForm() {
       const s = parsedStudents[idx];
       const conv = getStudentConvenorEntry(s.campusId);
       const d = (conv.decision || "").toUpperCase();
-      return { campusId: s.campusId, name: s.name, program: s.program, decision: d === "AGREE" ? "" : d, confirmed: d === "AGREE", triage: triageById[s.campusId] || {} };
+      return { campusId: s.campusId, emplId: s.emplId || "", seq: s.crsSeq, name: s.name, program: s.program, decision: d === "AGREE" ? "" : d, confirmed: d === "AGREE", triage: triageById[s.campusId] || {} };
     });
     pyodide.globals.set("_js_pf_payload", JSON.stringify({ lens_key: activeLens, rows }));
     const b64 = await pyodide.runPythonAsync(`advise_student.generate_progression_form_base64(_js_pf_payload)`);
@@ -1041,7 +1041,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210ids";
+    const v = "?v=20261210form";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },

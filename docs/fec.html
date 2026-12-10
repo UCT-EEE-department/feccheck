@@ -196,7 +196,7 @@
           <button class="secondary small" id="downloadDeltaTplBtn" onclick="downloadDeltaTemplate()" title="Download a blank pre-formatted CURRENT_FEC_DELTAS.xlsx template for post-CRS ACA52 mark changes">📥 Delta Template</button>
           <button class="primary small" id="processAllBtn" style="background:#0f766e;" onclick="triggerProcessAll(true)" disabled>⚡ Process All Students</button>
           <button class="primary small" id="exportExcelBtn" style="background:#1d4ed8;" onclick="exportExcelWorkbook()" disabled>📊 Export Excel (.xlsx)</button>
-          <button class="primary small" id="progFormBtn" style="background:#0f4c81;" onclick="exportProgressionForm()" disabled title="One row per student (current filter) with HONS, FCH, Distinction, FECC/FECR concession text (draft), Finalist, N+1 and N+2 information">📝 Export Progression Form Fields (.xlsx)</button>
+          <button class="primary small" id="progFormBtn" style="background:#0f4c81;" onclick="exportProgressionForm()" disabled title="One row per student (current filter), with the Faculty progression form headings: Progression Code to N+2 information">📝 Export Progression Form Fields (.xlsx)</button>
           <button class="primary small" id="idListBtn" style="background:#0f4c81;" onclick="document.getElementById('idListInput').click()" disabled title="Upload a list of campus IDs or employee numbers (.xlsx, .csv or .txt). Exports the Faculty progression form headings, one row per student in your list's order.">📋 Form for ID List (.xlsx)</button>
           <input type="file" id="idListInput" accept=".xlsx,.xlsm,.csv,.txt" style="display:none;" onchange="onIdListFile(event)">
           <button class="primary small" id="deptStatsBtn" style="background:#334155;" onclick="exportDepartmentStats()" disabled title="Counts for the HoD report to the FEC: standing by programme, qualifiers with FCH/HONS, credits passed and registered, supps pending, N+1, levels. All EEE students in the CRS; no names or numbers.">📈 Department Statistics (.xlsx)</button>
@@ -410,7 +410,7 @@
     </div>
   </main>
 
-  <script src="./gradreqs.js?v=20261210ids"></script>
-  <script src="./fec.js?v=20261210ids"></script>
+  <script src="./gradreqs.js?v=20261210form"></script>
+  <script src="./fec.js?v=20261210form"></script>
 </body>
 </html>

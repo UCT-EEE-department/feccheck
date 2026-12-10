@@ -16,7 +16,10 @@ x = a.generate_progression_form_base64(json.dumps({"lens_key": "eoy_exam", "rows
     {"campusId": k, "name": v["name"], "program": v["program"], "decision": "", "triage": v} for k, v in tri.items()]}))
 import openpyxl
 wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
-assert wb.sheetnames == ["Progression_Form", "Notes"] and wb["Progression_Form"].max_row == 3
+assert wb.sheetnames == ["Progression_Form", "Working", "Notes"] and wb["Progression_Form"].max_row == 3
+_h = [c.value for c in wb["Progression_Form"][1]]
+assert _h == a.FACULTY_FORM_HEADERS, _h
+assert wb["Progression_Form"]["A2"].value and wb["Working"]["F1"].value.startswith("SUPP, RENN")
 print("OK")
 c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
 assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "not eligible to continue (RENN)" in c and "\u2014" not in c

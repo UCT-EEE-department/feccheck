@@ -3253,53 +3253,16 @@ def progression_form_fields_json(basis_json: str, code: str) -> str:
 
 
 def generate_progression_form_base64(payload_json: str) -> str:
-    """One row per student with the progression form fields, as .xlsx (base64).
-    payload: {"lens_key": ..., "rows": [{campusId, name, program, decision, triage}]}"""
-    import base64
-    import openpyxl
-    from openpyxl.styles import Alignment, Font, PatternFill
-    from openpyxl.utils import get_column_letter as ox_col_letter
-
+    """One row per student with the Faculty progression form's own headings (Robyn, 10 Dec 2026),
+    as .xlsx (base64). Same layout as the ID-list export, in the order of the rows given.
+    payload: {"lens_key": ..., "rows": [{campusId, emplId, seq, name, program, decision, triage}]}"""
     payload = json.loads(payload_json)
-    lens_key = payload.get("lens_key", "eoy_exam")
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Progression_Form"
-    lead = ["Campus ID", "Name", "Programme", "Code used", "Code source", "FECCheck code"]
-    headers = lead + PROGRESSION_FORM_HEADERS + ["CRS Finalist flag"]
-    ws.append(headers)
-    fill = PatternFill("solid", fgColor="003B5C")
-    for i, _ in enumerate(headers, start=1):
-        c = ws.cell(row=1, column=i)
-        c.font = Font(bold=True, color="FFFFFF", name="Montserrat", size=10)
-        c.fill = fill
-        c.alignment = Alignment(wrap_text=True, vertical="top")
-    n = 0
-    for r in payload.get("rows", []):
-        tri = r.get("triage") or {}
-        basis = tri.get("form_basis") or {}
-        lens_pc = ((tri.get("lenses") or {}).get(lens_key) or {}).get("pc") or tri.get("pc") or ""
-        decision = (r.get("decision") or "").strip().upper()
-        code = decision or lens_pc
-        fields = progression_form_fields(basis, code) if basis else {h: "" for h in PROGRESSION_FORM_HEADERS}
-        ws.append([
-            r.get("campusId", ""), r.get("name", ""), r.get("program", ""), code,
-            "Convener decision" if decision else (("FECCheck, confirmed by convener" if r.get("confirmed") else "FECCheck") if basis else "Not processed"),
-            lens_pc,
-        ] + [fields[h] for h in PROGRESSION_FORM_HEADERS] + ["Yes" if basis.get("crs_finalist") else ("No" if basis else "")])
-        n += 1
-    widths = [12, 26, 9, 9, 16, 10, 8, 8, 10, 60, 60, 9, 60, 60, 9]
-    for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[ox_col_letter(i)].width = w
-    for row in ws.iter_rows(min_row=2):
-        for c in row:
-            c.alignment = Alignment(wrap_text=True, vertical="top")
-            c.font = Font(name="Montserrat", size=10)
-    ws.freeze_panes = "D2"
-    ws.auto_filter.ref = ws.dimensions
+    payload["ids"] = [str(r.get("campusId", "")).strip().upper() for r in payload.get("rows", []) if r.get("campusId")]
+    payload["notes"] = PROGRESSION_FORM_NOTES
+    return generate_faculty_form_base64(json.dumps(payload))
 
-    notes = wb.create_sheet("Notes")
-    for line in [
+
+PROGRESSION_FORM_NOTES = [
         "Progression form fields, worked out from FECCheck in your browser. Check every row before it goes on the form.",
         "Code used: your decision on the FEC page if you made one, otherwise FECCheck's code for the active FEC stage.",
         "HONS and FCH: from FECCheck's honours test (FB9.2: minimum time; credit-weighted average 65 and EEE4022 60 or more for HONS, 75 and 75 for FCH). Filled only for qualifying codes (QUAL, QUAS, LQUA, POTA, POTS).",
@@ -3309,17 +3272,7 @@ def generate_progression_form_base64(payload_json: str) -> str:
         "SUPP, RENN or LRNN recommendation text: a DRAFT for the supplementary codes SUPP, FECP, LSUP, LECP, DJPS and DJPB, the exclusion codes RENN, LRNN and DJPR, and the RAC concession codes RACC and LRCC (with the one-year plan as the conditions). DJPN and RUSR are left blank because their meaning is not defined in FECCheck. For supplementary and deferred examinations it names them, the credits still needed (from FECCheck's threshold) and what follows from passing or not (FB7.1, FB8.6(a)). For RENN and LRNN it states the shortfall, the right to appeal and readmission after at least a year (FB8.7), and a one-year plan in the Department's guideline style if readmitted. Appeal dates and procedure are not in the Handbook, so add them yourself.",
         "Finalist: Yes if the student would have qualified had they passed every course registered this year (FECCheck's pass-all scenario). The last column shows the CRS's own Finalist flag for comparison.",
         "N+1 and N+2: filled for RENN and for codes that could still end in RENN, in the Department's wording (Yunus Abdul Gaffar's examples): Yes or No on current results, the year of first registration, years registered, credits counted and remaining (including a missing core course), and the projection at up to 128 credits a year (120 for ASPECT). Years are counted as FECCheck counts them. FECCheck shows N+1 and N+2 but never changes a code because of them.",
-    ]:
-        notes.append([line])
-    notes.column_dimensions["A"].width = 140
-    for row in notes.iter_rows():
-        for c in row:
-            c.alignment = Alignment(wrap_text=True, vertical="top")
-            c.font = Font(name="Montserrat", size=10)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return base64.b64encode(buf.getvalue()).decode("ascii")
-
+]
 
 
 # ---------------------------------------------------------------------------
@@ -3396,6 +3349,7 @@ def generate_faculty_form_base64(payload_json: str) -> str:
         c.fill = fill
         c.alignment = Alignment(wrap_text=True, vertical="top")
     not_found = []
+    working_rows = []
     for ident in payload.get("ids", []):
         key = str(ident).strip().upper()
         r = by_id.get(key)
@@ -3412,6 +3366,10 @@ def generate_faculty_form_base64(payload_json: str) -> str:
         code = decision or lens_pc
         fields = progression_form_fields(basis, code) if basis else {}
         seq = r.get("seq")
+        src = "Convener decision" if decision else (("FECCheck, confirmed by convener" if r.get("confirmed") else "FECCheck") if basis else "Not processed")
+        working_rows.append((r.get("campusId", ""), r.get("name", ""), code, src, lens_pc,
+                             fields.get("SUPP, RENN or LRNN recommendation text", ""),
+                             ("Yes" if basis.get("crs_finalist") else "No") if basis else ""))
         ws.append([code, int(seq) if isinstance(seq, (int, float)) and seq == seq else (seq or ""),
                    r.get("campusId", ""), r.get("emplId", ""), r.get("name", ""), r.get("program", "")]
                   + [fields.get(_FORM_FIELD_FOR[h], "") for h in FACULTY_FORM_HEADERS[6:]])
@@ -3423,15 +3381,38 @@ def generate_faculty_form_base64(payload_json: str) -> str:
             c.alignment = Alignment(wrap_text=True, vertical="top")
             c.font = Font(name="Montserrat", size=10)
     ws.freeze_panes = "F2"
+    work = wb.create_sheet("Working")
+    wh = ["Campus ID", "Name", "Code used", "Code source", "FECCheck code",
+          "SUPP, RENN or LRNN recommendation text", "CRS Finalist flag"]
+    work.append(wh)
+    for i, _ in enumerate(wh, start=1):
+        c = work.cell(row=1, column=i)
+        c.font = Font(bold=True, color="FFFFFF", name="Montserrat", size=10)
+        c.fill = fill
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+    for (cid, nm, code, src, lpc, rec, crsfin) in working_rows:
+        work.append([cid, nm, code, src, lpc, rec, crsfin])
+    for i, w in enumerate([12, 26, 9, 18, 10, 70, 9], start=1):
+        work.column_dimensions[ox_col_letter(i)].width = w
+    for row in work.iter_rows(min_row=2):
+        for c in row:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            c.font = Font(name="Montserrat", size=10)
+    work.freeze_panes = "C2"
     notes = wb.create_sheet("Notes")
     for line in [
-        "DRAFT. One row per ID in your list, in the list's order. Check every row before it goes on the form.",
+        "DRAFT. One row per student, in the order of your list (or of the FEC page for the full export). Check every row before it goes on the form.",
         "Progression Code: your decision on the FEC page where you made one, otherwise FECCheck's code for the active FEC stage.",
         "Seq #: the sequence number from the CRS. Concession and N+1/N+2 texts are drafts, as in the full progression form export.",
         f"Not found in the CRS (or not an active EEE student): {', '.join(not_found) if not_found else 'none'}.",
-    ]:
+        "Working sheet: the code's source, FECCheck's own code, the SUPP, RENN or LRNN recommendation text (draft) and the CRS's Finalist flag, which are not columns on the Faculty form.",
+    ] + list(payload.get("notes") or []):
         notes.append([line])
     notes.column_dimensions["A"].width = 140
+    for row in notes.iter_rows():
+        for c in row:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            c.font = Font(name="Montserrat", size=10)
     buf = io.BytesIO()
     wb.save(buf)
     return base64.b64encode(buf.getvalue()).decode("ascii")
