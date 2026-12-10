@@ -96,7 +96,7 @@ async function initStudentEngine() {
     pill.textContent = "Loading EEE Rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210form";
+    const v = "?v=20261210yunus";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -616,7 +616,7 @@ async function autoPickStudentCores() {
     proposedSet.clear();
     let crSum = 0;
     for (const chk of pv.course_checks) {
-      if (chk.prereqs_ok && !chk.already_satisfied && chk.course !== "EEE4022F" && crSum + chk.credits <= (Number(lastPlannerResult.condition_check?.max_year) || 120)) {
+      if (chk.prereqs_ok && !chk.already_satisfied && chk.course !== "EEE4022F" && crSum + chk.credits <= (Number(lastPlannerResult.condition_check?.max_year) || 128)) {
         proposedSet.add(chk.course);
         crSum += chk.credits;
       }
@@ -661,8 +661,8 @@ function renderStudentPlanTab() {
   let meterMsg = pv.total_proposed_credits === 0
     ? "Tick courses on the left (or click Auto-Pick Eligible Cores) to test your registration plan."
     : "Good balanced load—check prerequisites and timetable grid below.";
-  const capY = Number(lastPlannerResult.condition_check?.max_year) || 120;
-  const capS = Number(lastPlannerResult.condition_check?.max_sem) || 60;
+  const capY = Number(lastPlannerResult.condition_check?.max_year) || 128;
+  const capS = Number(lastPlannerResult.condition_check?.max_sem) || 64;
   if (pv.total_proposed_credits > capY || pv.s1_credits > capS || pv.s2_credits > capS + (proposedSet.has("EEE4022S") ? 12 : 0)) {
     meterCls = "warn";
     meterMsg = `Over your limit of ${capY} credits a year and ${capS} a semester (Department guideline, your condition, or your N+1 pace). Talk to your convener before registering for more.`;

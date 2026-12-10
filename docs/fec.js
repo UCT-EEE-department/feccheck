@@ -5,7 +5,7 @@ const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
 const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
-const CACHE_SCHEMA_VER = "v7";
+const CACHE_SCHEMA_VER = "v7r1"; // local: bumped 10 Dec 2026 so cached plans use the 128/64 (ASPECT 120/60) limits
 const LOA_CODES = new Set(["LEAV", "LCNT", "LECR", "LFCC", "LECP", "LQUA", "LRCC", "LRNN", "LSUP"]);
 
 const LENS_INFO = {
@@ -733,7 +733,8 @@ async function downloadDeltaTemplate() {
 // Local addition, 9 Dec 2026. Code used = convenor decision if made, else engine code.
 // ---------------------------------------------------------------------------
 const FORM_HEADERS = [
-  "HONS Y/N", "FCH Y/N", "Distinction Y/N", "FECC or FECR concession text", "SUPP, RENN or LRNN recommendation text",
+  "HONS Y/N", "FCH Y/N", "Distinction Y/N", "FECC or FECR concession text", "Concession text with a one-year plan (draft)",
+  "SUPP, RENN or LRNN recommendation text",
   "Finalist Yes/No", "N+1 information when the RENN decision is made", "N+2 information when the RENN decision is made"
 ];
 
@@ -1041,7 +1042,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210form";
+    const v = "?v=20261210yunus";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },

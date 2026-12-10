@@ -22,17 +22,17 @@ cc = r["condition_check"]
 txt = " ".join(m["text"] for m in cc["messages"])
 assert cc["has_condition"] and cc["target"] == 112, cc
 assert "EEE4022F is allowed only by special permission" in txt
-assert "names MAM2084S" in txt and "60 allowed in a semester" in txt
+assert "names MAM2084S" in txt and "64 allowed in a semester" in txt
 assert "Lowest curriculum year first" in txt
 sp = cc["suggested_plan"]
 assert "MAM2084S" in sp["S2"] and "EEE4022F" not in sp["S1"] + sp["S2"]
-assert sp["s1_credits"] <= 60 and sp["s2_credits"] <= 60 and sp["credits"] <= 120
+assert sp["s1_credits"] <= 64 and sp["s2_credits"] <= 64 and sp["credits"] <= 128
 assert any("EEE4022F" in w for chk in r["audit"]["proposal_validation"]["course_checks"] for w in chk["warnings"])
 
 # Condition credits from the letter, met by the suggested plan
 r2 = run({"code": "FECR", "min_credits": "80"}, sp["S1"] + sp["S2"])
 t2 = " ".join(m["text"] for m in r2["condition_check"]["messages"])
-assert "you can fail at most 16 credits" in t2, t2
+assert sp["credits"] == 104 and "you can fail at most 24 credits" in t2, (sp["credits"], t2)
 
 # Earlier FEC default makes the shortfall RENN (strike), no condition: guideline only
 r3 = run({"earlier_defaults": 1}, [])
@@ -41,11 +41,13 @@ assert not r3["condition_check"]["has_condition"] and r3["condition_check"]["sum
 assert run({}, [])["audit"]["standing"]["fec_decision_pc"] == "FECR"
 print("student condition OK")
 
-# --- N+1 pace (Robyn, 10 Dec 2026): limits rise to the pace, never above 160 ---
+# --- N+1 pace (Robyn, 10 Dec 2026): the guideline limits never rise; a short pace is flagged ---
 l = a.np1_limits(140, 1, 2)
-assert l["max_year"] == 120 and l["max_sem"] == 60 and not l["raised"] and l["out_of_reach"] and l["pace"] == 140
+assert l["max_year"] == 128 and l["max_sem"] == 64 and not l["raised"] and l["out_of_reach"] and l["pace"] == 140
 l = a.np1_limits(200, 3, 4)
-assert l["max_year"] == 120 and l["max_sem"] == 60 and not l["out_of_reach"]
+assert l["max_year"] == 128 and l["max_sem"] == 64 and not l["out_of_reach"]
+l = a.np1_limits(140, 1, 2, *a.guide_limits(True))
+assert l["max_year"] == 120 and l["max_sem"] == 60 and l["out_of_reach"]
 # ASPECT first-year student: plenty of time, guideline limits stand
 asp = json.loads(a.run_student_planner_audit(json.dumps({
     "program": "EB811", "first_eee_reg": 2026, "current_year": 2026, "gpa": 60,

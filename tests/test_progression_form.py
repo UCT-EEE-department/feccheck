@@ -6,7 +6,8 @@ here = os.path.dirname(os.path.abspath(__file__))
 crs = open(os.path.join(here, "fixtures", "synthetic_crs.csv")).read()   # made-up students only
 tri = json.loads(a.run_browser_cohort_triage(crs, "eoy-exam", ""))["by_id"]
 f1 = a.progression_form_fields(tri["ABCDEF001"]["form_basis"], "FECR")
-assert f1["FECC or FECR concession text"].startswith("DRAFT") and not f1["N+1 information when the RENN decision is made"]
+assert f1["FECC or FECR concession text"].startswith("In 2027, pass ") and not f1["N+1 information when the RENN decision is made"]
+assert f1["Concession text with a one-year plan (draft)"].startswith("DRAFT")
 f2 = a.progression_form_fields(tri["ABCDEF002"]["form_basis"], "RENN")
 assert "six registered years (N+2). Finishing within N+1 would need about 131 credits a year." in f2["N+1 information when the RENN decision is made"] and f2["Distinction Y/N"] == "N"
 b = dict(tri["ABCDEF001"]["form_basis"], hons_now="FCH")
@@ -19,10 +20,24 @@ wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x)))
 assert wb.sheetnames == ["Progression_Form", "Working", "Notes"] and wb["Progression_Form"].max_row == 3
 _h = [c.value for c in wb["Progression_Form"][1]]
 assert _h == a.FACULTY_FORM_HEADERS, _h
-assert wb["Progression_Form"]["A2"].value and wb["Working"]["F1"].value.startswith("SUPP, RENN")
+assert wb["Progression_Form"]["A2"].value and wb["Working"]["F1"].value.startswith("Concession text with a one-year plan")
+assert wb["Working"]["G1"].value.startswith("SUPP, RENN")
 print("OK")
+# Yunus Abdul Gaffar's FECR wording (Robyn, 10 Dec 2026): four-year 128/64, ASPECT 120/60
+b2 = tri["ABCDEF002"]["form_basis"]
+assert a.concession_condition(b2, "FECR") == ("In 2027, pass at least 112 credits from courses that count towards your degree. "
+    "Register for no more than 128 credits for the year and no more than 64 credits in either semester. "
+    "Register for outstanding courses from the lowest curriculum year first."), a.concession_condition(b2, "FECR")
+b2a = dict(b2, aspect=True, rcurcr=576)
+assert a.concession_condition(b2a, "FECR") == ("In 2027, pass at least 96 credits from courses that count towards your degree. "
+    "Register for no more than 120 credits for the year and no more than 60 credits in either semester. "
+    "Register for outstanding courses from the lowest curriculum year first."), a.concession_condition(b2a, "FECR")
+assert "Semester 2: CSC1016S (18 credits)" in a.concession_instruction(b2, "FECR")
+# Fewer credits open than the 112 target: the courses are named by semester
 c = a.concession_instruction(tri["ABCDEF001"]["form_basis"], "FECR")
-assert "Semester 2: EEE2044S (16 credits)" in c and "no more than 120 credits" in c and "not eligible to continue (RENN)" in c and "\u2014" not in c
+cc1 = a.concession_condition(tri["ABCDEF001"]["form_basis"], "FECR")
+assert cc1.startswith("In 2027, pass EEE3088F (8 credits)") and "in Semester 1, and EEE2044S (16 credits)" in cc1 and "(88 credits in all)" in cc1, cc1
+assert cc1 in c and "not eligible to continue (RENN)" in c and "\u2014" not in c and "no more than" not in cc1
 pl = tri["ABCDEF001"]["form_basis"]["plan_next_year"]
 assert pl["s1_credits"] <= pl["max_sem"] and pl["s2_credits"] <= pl["max_sem"] and pl["credits"] <= pl["max_year"]
 assert "EEE4022F" not in pl["S1"] + pl["S2"]
@@ -33,11 +48,14 @@ assert "EEE4022S" in c2 and "EEE4022F" not in c2 and "If you do not pass it" in 
 pb = tri["ABCDEF002"]["form_basis"]["plan_next_year"]
 # The N+1 pace (524 cr over 4 years = 131 a year) raises the limits, so PHY1013S fits in
 # Semester 2; with the plain 120/60 limits it goes to its repeat course PHY1015F in Semester 1.
-assert pb["np1"]["out_of_reach"] and pb["max_year"] == 120 and pb["credits"] <= 120
+assert pb["np1"]["out_of_reach"] and pb["max_year"] == 128 and pb["max_sem"] == 64 and pb["credits"] <= 128
 assert "PHY1015F" in pb["S1"] and "PHY1015F" in pb["repeat_courses_used"]
 p120 = a.plan_next_year(set(), ["PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"], "EB011", 2026,
                         attempted={"PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"})
-assert p120["s1_credits"] <= 60 and p120["s2_credits"] <= 60
+assert p120["s1_credits"] <= 64 and p120["s2_credits"] <= 64 and p120["max_year"] == 128
+p60 = a.plan_next_year(set(), ["PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"], "EB811", 2026,
+                       *a.guide_limits(True), attempted={"PHY1013S", "EEE1008F", "MAM1020F", "MAM1021S", "CSC1016S", "EEE1009S"})
+assert p60["s1_credits"] <= 60 and p60["s2_credits"] <= 60 and p60["max_year"] == 120
 print("OK concession")
 rows = [{"program": v["program"], "decision": "", "triage": v} for v in tri.values()]
 st = a.department_stats(rows)
