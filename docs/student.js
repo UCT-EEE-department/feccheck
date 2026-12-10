@@ -49,7 +49,8 @@ function saveStudentState() {
       currYr: document.getElementById("stuCurrYr").value,
       gpa: document.getElementById("stuGpaInput").value,
       courseState,
-      proposed: Array.from(proposedSet)
+      proposed: Array.from(proposedSet),
+      condition: readCondition()
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch (_) {}
@@ -67,6 +68,7 @@ function loadStudentState() {
     if (data.courseState && typeof data.courseState === "object") courseState = data.courseState;
     if (Array.isArray(data.proposed)) proposedSet = new Set(data.proposed);
     document.getElementById("compstudPassedCheck").checked = Boolean(courseState["AXL1301S"]);
+    if (data.condition) writeCondition(data.condition);
   } catch (_) {}
 }
 
@@ -94,7 +96,7 @@ async function initStudentEngine() {
     pill.textContent = "Loading EEE Rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261203a";
+    const v = "?v=20261210cond";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -358,6 +360,68 @@ function buildCoursesPayload() {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// FEC condition (local addition, 10 Dec 2026): entered by the student from their
+// outcome letter and used to check and suggest the plan.
+// ---------------------------------------------------------------------------
+function readCondition() {
+  const v = (id) => (document.getElementById(id)?.value ?? "").trim();
+  return {
+    code: v("stuCondCode"),
+    min_credits: v("stuCondMin"),
+    must_pass: v("stuCondMust").split(/[\s,;]+/).map((x) => x.toUpperCase()).filter(Boolean),
+    max_year: v("stuCondMaxYear") || "120",
+    max_sem: v("stuCondMaxSem") || "60",
+    earlier_defaults: Number(v("stuCondEarlier") || 0)
+  };
+}
+
+function writeCondition(c) {
+  const set = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined && val !== null) el.value = val; };
+  set("stuCondCode", c.code || "");
+  set("stuCondMin", c.min_credits || "");
+  set("stuCondMust", (c.must_pass || []).join(", "));
+  set("stuCondMaxYear", c.max_year || "120");
+  set("stuCondMaxSem", c.max_sem || "60");
+  set("stuCondEarlier", String(c.earlier_defaults || 0));
+}
+
+let condTimer = null;
+function onConditionChanged() {
+  saveStudentState();
+  clearTimeout(condTimer);
+  condTimer = setTimeout(() => runPlanner(), 350);
+}
+
+function useSuggestedPlan() {
+  const cc = lastPlannerResult?.condition_check;
+  const sp = cc?.suggested_plan;
+  if (!sp) return;
+  proposedSet = new Set([...(sp.S1 || []), ...(sp.S2 || [])]);
+  saveStudentState();
+  runPlanner();
+}
+
+function renderConditionBox() {
+  const box = document.getElementById("stuCondBox");
+  if (!box) return;
+  const cc = lastPlannerResult?.condition_check;
+  if (!cc || cc.error) { box.innerHTML = cc?.error ? `<div class="banner warn">${escapeHtml(cc.error)}</div>` : ""; return; }
+  const sp = cc.suggested_plan || {};
+  const lvl = { err: "err", warn: "warn", ok: "ok" };
+  const msgs = (cc.messages || []).map((m) => `<div class="banner ${lvl[m.level] || "info"}" style="margin:0.25rem 0;">${escapeHtml(m.text)}</div>`).join("");
+  const sem = (lab, arr, cr) => (arr && arr.length) ? `<div><strong>${lab}:</strong> ${arr.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")} (${cr} cr)</div>` : "";
+  const deferred = (sp.deferred || []).map((d) => `<li><code>${escapeHtml(d.course)}</code>: ${escapeHtml(d.reason)}</li>`).join("");
+  box.innerHTML = `
+    ${cc.summary ? `<div class="banner info"><strong>${escapeHtml(cc.summary)}</strong></div>` : ""}
+    ${msgs}
+    <div style="font-size:0.86rem; margin-top:0.4rem;"><strong>Suggested plan</strong> (lowest curriculum year first, failed courses first, prerequisites and the 2027 lecture grid checked, at most ${cc.max_year} credits a year and ${cc.max_sem} a semester, never EEE4022F):
+      ${sem("Semester 1", sp.S1, sp.s1_credits)}${sem("Semester 2", sp.S2, sp.s2_credits)}
+      <div>Total: <strong>${sp.credits || 0} cr</strong>${(sp.repeat_courses_used || []).length ? ` • Repeat course(s) in the other semester: ${sp.repeat_courses_used.map(escapeHtml).join(", ")}` : ""}</div>
+      ${deferred ? `<details><summary>Not in the suggestion, and why</summary><ul>${deferred}</ul></details>` : ""}
+    </div>`;
+}
+
 async function runPlanner() {
   if (!pyodideReady) return;
   showStuError("");
@@ -368,7 +432,8 @@ async function runPlanner() {
     current_year: Number(document.getElementById("stuCurrYr").value),
     gpa: Number(document.getElementById("stuGpaInput").value) || 65.0,
     courses: buildCoursesPayload(),
-    propose_courses: Array.from(proposedSet)
+    propose_courses: Array.from(proposedSet),
+    condition: readCondition()
   };
 
   pyodide.globals.set("_js_stu_req", JSON.stringify(reqObj));
@@ -381,6 +446,7 @@ async function runPlanner() {
   lastPlannerResult = res;
   renderProgressTab();
   renderStudentPlanTab();
+  renderConditionBox();
   renderStudentDraftSheet();
 }
 
@@ -432,7 +498,7 @@ function renderProgressTab() {
     <div class="stat-box">
       <div class="lbl">Your EEE Credits</div>
       <div class="val">${s.totalcr} / ${s.rcurcr}</div>
-      <div class="note">${Math.max(0, s.rcurcr - s.totalcr)} cr left to graduate</div>
+      <div class="note">${Math.max(0, s.rcurcr - s.totalcr)} cr left to graduate${((c.cmissing_raw || []).length && (c.cmissing_raw.length <= 3 || s.totalcr >= s.rcurcr)) ? ` <span style="color:#991b1b;">+ core not yet passed: ${escapeHtml(c.cmissing_raw.join(", "))}</span>` : ""}</div>
     </div>
     <div class="stat-box">
       <div class="lbl">Entered GPA</div>
@@ -538,7 +604,8 @@ async function autoPickStudentCores() {
     current_year: Number(document.getElementById("stuCurrYr").value),
     gpa: Number(document.getElementById("stuGpaInput").value) || 65.0,
     courses: buildCoursesPayload(),
-    propose_courses: coreCodes
+    propose_courses: coreCodes,
+    condition: readCondition()
   };
   pyodide.globals.set("_js_stu_req", JSON.stringify(reqObj));
   const testRes = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_student_planner_audit(_js_stu_req)`));
@@ -547,7 +614,7 @@ async function autoPickStudentCores() {
     proposedSet.clear();
     let crSum = 0;
     for (const chk of pv.course_checks) {
-      if (chk.prereqs_ok && !chk.already_satisfied && crSum + chk.credits <= 152) {
+      if (chk.prereqs_ok && !chk.already_satisfied && chk.course !== "EEE4022F" && crSum + chk.credits <= (Number(document.getElementById("stuCondMaxYear")?.value) || 120)) {
         proposedSet.add(chk.course);
         crSum += chk.credits;
       }
@@ -592,6 +659,12 @@ function renderStudentPlanTab() {
   let meterMsg = pv.total_proposed_credits === 0
     ? "Tick courses on the left (or click Auto-Pick Eligible Cores) to test your registration plan."
     : "Good balanced load—check prerequisites and timetable grid below.";
+  const capY = Number(document.getElementById("stuCondMaxYear")?.value) || 120;
+  const capS = Number(document.getElementById("stuCondMaxSem")?.value) || 60;
+  if (pv.total_proposed_credits > capY || pv.s1_credits > capS || pv.s2_credits > capS + (proposedSet.has("EEE4022S") ? 12 : 0)) {
+    meterCls = "warn";
+    meterMsg = `Over the Department's guideline (or your condition) of ${capY} credits a year and ${capS} a semester. Talk to your convener before registering for more.`;
+  }
   if (pv.total_proposed_credits > 160) {
     meterCls = "warn";
     meterMsg = "Over 160 annual credits—requires strong GPA and an HoD overload concession.";
@@ -733,6 +806,7 @@ function renderStudentDraftSheet() {
       <strong>Timetable Check:</strong> ${(pv.timetable.hard_clashes?.length || 0) === 0 ? "0 Hard Clashes" : pv.timetable.hard_clashes.length + " Hard Clash(es)"} •
       ${(pv.timetable.soft_clashes?.length || 0) === 0 ? "0 Soft Overlaps" : pv.timetable.soft_clashes.length + " Soft Practical/Tut Overlap(s)"}
     </p>
+    ${lastPlannerResult.condition_check?.summary ? `<p style="font-size:0.84rem;"><strong>FEC condition (as entered by the student):</strong> ${escapeHtml(lastPlannerResult.condition_check.summary)}</p>` : ""}
     ${notes ? `<h3>Questions / Notes for Advisor</h3><div style="border:1px solid #cbd5e1; padding:0.6rem; border-radius:6px; white-space:pre-wrap;">${escapeHtml(notes)}</div>` : ""}
   `;
 }

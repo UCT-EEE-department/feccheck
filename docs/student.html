@@ -144,11 +144,37 @@
     <!-- TAB 3: Plan Next Registration & Timetable Clashes -->
     <section id="tab-plan" class="tab-panel">
       <div class="two-col">
+        <div class="card" id="stuCondCard" style="grid-column: 1 / -1;">
+          <h2>Your FEC Condition (if you have one)</h2>
+          <div style="font-size:0.84rem; color:#475569; margin-bottom:0.5rem;">If your FEC outcome letter set conditions for next year, enter them here and the plan below is checked against them. Copy the numbers from your letter. Your convener has the final say.</div>
+          <div class="controls-row" style="flex-wrap:wrap; gap:0.6rem;">
+            <label>Outcome code
+              <select id="stuCondCode" onchange="onConditionChanged()">
+                <option value="">No condition</option>
+                <option value="FECR">FECR (continue on conditions)</option>
+                <option value="FECC">FECC (concession)</option>
+                <option value="RACC">RACC (RAC concession to continue)</option>
+                <option value="LECR">LECR (conditions on return from leave)</option>
+              </select>
+            </label>
+            <label>Credits you must pass <input type="number" id="stuCondMin" min="0" max="200" style="width:70px;" oninput="onConditionChanged()" placeholder="auto" /></label>
+            <label>Courses you must pass <input type="text" id="stuCondMust" list="allCoursesDatalist" style="width:200px;" oninput="onConditionChanged()" placeholder="e.g. MAM2084S, EEE2047S" /></label>
+            <label>Max credits a year <input type="number" id="stuCondMaxYear" min="0" max="200" style="width:60px;" value="120" oninput="onConditionChanged()" /></label>
+            <label>Max a semester <input type="number" id="stuCondMaxSem" min="0" max="100" style="width:60px;" value="60" oninput="onConditionChanged()" /></label>
+            <label>Earlier years with FECR, RACC or RENN
+              <select id="stuCondEarlier" onchange="onConditionChanged()">
+                <option value="0">None</option><option value="1">1</option><option value="2">2</option><option value="3">3</option>
+              </select>
+            </label>
+          </div>
+          <div id="stuCondBox" style="margin-top:0.6rem;"></div>
+        </div>
         <div class="card">
           <h2>Choose Courses for Next Year</h2>
           <div class="controls-row" style="margin-bottom:0.6rem;">
             <button class="primary small" onclick="autoPickStudentCores()">Auto-Pick Eligible Cores</button>
             <button class="secondary small" onclick="clearStudentProposed()">Clear Selection</button>
+            <button class="primary small" style="background:#15803d;" onclick="useSuggestedPlan()" title="Fills your plan with the suggested courses: lowest curriculum year first, within the credit limits and your condition">Suggest a Plan (Department guideline)</button>
           </div>
           <div class="cand-list" id="stuCandidateList"></div>
 
@@ -226,6 +252,6 @@
     </section>
   </main>
 
-  <script src="./student.js?v=20261203a"></script>
+  <script src="./student.js?v=20261210cond"></script>
 </body>
 </html>

@@ -964,7 +964,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261209ab";
+    const v = "?v=20261210cond";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },
@@ -2110,7 +2110,7 @@ function renderDashboard(audit, hasSim) {
     <div class="stat-box">
       <div class="lbl">Total EEE Credits</div>
       <div class="val">${lensObj.totalcr} / ${s.rcurcr}</div>
-      <div class="note">Graded now: ${s.totalcr} cr${(audit.certification?.cmissing_raw || []).length ? ` <span style="color:#991b1b;">+ core not yet passed: ${escapeHtml(audit.certification.cmissing_raw.join(", "))}</span>` : ""}</div>
+      <div class="note">Graded now: ${s.totalcr} cr${((audit.certification?.cmissing_raw || []).length && (audit.certification.cmissing_raw.length <= 3 || s.totalcr >= s.rcurcr)) ? ` <span style="color:#991b1b;">+ core not yet passed: ${escapeHtml(audit.certification.cmissing_raw.join(", "))}</span>` : ""}</div>
     </div>
     <div class="stat-box">
       <div class="lbl">${p.current_year} Credits (View)</div>

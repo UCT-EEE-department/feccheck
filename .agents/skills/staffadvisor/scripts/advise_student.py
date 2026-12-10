@@ -681,6 +681,8 @@ def evaluate_registration_proposal(
         if assumed_s1_used:
             warnings.append(f"Conditional on passing S1 course(s): {', '.join(sorted(set(assumed_s1_used)))}")
 
+        if code == "EEE4022F":
+            warnings.append("EEE4022F (first-semester project) only by special permission of the programme convener; plan EEE4022S")
         # Special EEE4022S / EEE4022F capstone checks (Handbook rules)
         if code in {"EEE4022S", "EEE4022F"}:
             same_sem_other_cr = (s2_credits - cr) if code == "EEE4022S" else (s1_credits - cr)
@@ -2079,6 +2081,117 @@ def parse_pasted_student_text(
     })
 
 
+CONDITION_CODES = ("FECR", "FECC", "RACC", "LECR", "LRCC", "LFCC", "DJCR", "DJPF")
+
+
+def student_condition_check(condition: Dict[str, Any], audit: Dict[str, Any], strec: Dict[str, Any],
+                            feco: "FECCheck", proposed: List[str], prog: str, start_yr: int,
+                            curr_yr: int) -> Dict[str, Any]:
+    """Check a student's proposed registration against their FEC condition (if any) and the
+    Department's guideline (Yunus Abdul Gaffar: no more than 120 credits a year and 60 a
+    semester, lowest curriculum year first), and suggest a plan that meets both.
+    Local addition, 10 Dec 2026. The condition is what the student enters from their letter."""
+    code = str(condition.get("code") or "").strip().upper()
+    s = audit["standing"]
+    aspect = bool(audit["profile"].get("aspect"))
+    rcurcr = int(s.get("rcurcr") or 560)
+
+    def _num(v, default):
+        try:
+            return float(v) if str(v).strip() != "" else default
+        except (TypeError, ValueError):
+            return default
+
+    max_year = _num(condition.get("max_year"), float(GUIDE_MAX_YEAR_CREDITS))
+    max_sem = _num(condition.get("max_sem"), float(GUIDE_MAX_SEM_CREDITS))
+    must = [str(c).strip().upper() for c in (condition.get("must_pass") or []) if str(c).strip()]
+    # FB8.10(c) returning-student threshold (2026 EBE Handbook), the usual FECR condition
+    thr = (96 if rcurcr >= 576 else 92) if aspect else (116 if rcurcr >= 576 else 112)
+    has_cond = code in CONDITION_CODES or bool(must) or str(condition.get("min_credits") or "").strip() != ""
+    target = _num(condition.get("min_credits"), float(thr) if code in CONDITION_CODES else 0.0)
+    target_source = "your condition" if str(condition.get("min_credits") or "").strip() != "" else (
+        f"the usual condition for a returning student (FB8.10(c): {thr} credits)" if code in CONDITION_CODES else "")
+
+    srecp_df, _ = feco.getsrecp(strec["srec"])
+    passed = set(srecp_df["course"].astype(str).str.strip().str.upper())
+    attempted = set(strec["srec"]["course"].astype(str).str.strip().str.upper())
+    cmissing = list(audit["certification"].get("cmissing_raw") or [])
+    plan = plan_next_year(passed, cmissing, prog, start_yr, max_year=int(max_year), max_sem=int(max_sem),
+                          attempted=attempted, rcurcr=rcurcr)
+    for m in must:
+        c = _next_year_code(m, prog)
+        if c not in plan["S1"] + plan["S2"]:
+            plan["deferred"].append({"course": c, "reason": "named in your condition but could not be fitted; ask your convener"})
+
+    # Proposed load (courses not yet passed)
+    def _cr(c):
+        return float(COURSE_CREDITS.get(c, COURSE_CREDITS.get(c[:7], 16)))
+    prop = [c for c in proposed if c not in passed]
+    s1 = sum(_cr(c) for c in prop if len(c) > 7 and c[7] in ("F", "A"))
+    s2 = sum(_cr(c) for c in prop) - s1
+    total = s1 + s2
+    msgs: List[Dict[str, str]] = []
+    if prop:
+        if total > max_year:
+            msgs.append({"level": "err" if has_cond else "warn",
+                         "text": f"{total:.0f} credits planned: more than the {max_year:.0f} credits a year allowed"
+                                 + (" by your condition." if str(condition.get('max_year') or '').strip() else " by the Department's guideline.")})
+        for lab, v in (("Semester 1", s1), ("Semester 2", s2)):
+            cap = max_sem + (12 if lab == "Semester 2" and "EEE4022S" in prop else 0)
+            if v > cap:
+                msgs.append({"level": "err" if has_cond else "warn",
+                             "text": f"{v:.0f} credits in {lab}: more than the {cap:.0f} allowed in a semester."})
+        if "EEE4022F" in prop:
+            msgs.append({"level": "err", "text": "EEE4022F is allowed only by special permission. Plan EEE4022S instead."})
+        skip = {"COMPSTUD", "EEE1000X", "EEE3000X"} | ({"ASL1200S", "CON2026S"} if rcurcr < 576 else set())
+        core_out = [c for c in cmissing if c not in skip and not str(c).upper().startswith(("ECNUM", "ECCRED"))]
+        low = min([_curriculum_year(c, prog) for c in core_out] or [9])
+        left_out = [_next_year_code(c, prog) for c in core_out if _curriculum_year(c, prog) == low and _next_year_code(c, prog) not in prop]
+        ahead = [c for c in prop if _curriculum_year(c, prog) > low + 1]
+        if left_out and ahead:
+            msgs.append({"level": "warn",
+                         "text": f"Lowest curriculum year first: {', '.join(left_out)} (year {low}) is not in your plan, but {', '.join(ahead)} is two or more years ahead."})
+        missing_must = [m for m in must if _next_year_code(m, prog) not in prop and m not in prop]
+        if missing_must:
+            msgs.append({"level": "err", "text": f"Your condition names {', '.join(missing_must)}, which is not in your plan."})
+        if target > 0:
+            if total + 0.5 < target:
+                msgs.append({"level": "err",
+                             "text": f"Your plan has {total:.0f} credits, but you must pass at least {target:.0f}. Add courses or ask your convener."})
+            else:
+                spare = total - target
+                msgs.append({"level": "ok",
+                             "text": f"You must pass at least {target:.0f} of your {total:.0f} planned credits"
+                                     + (f", so you can fail at most {spare:.0f} credits and still meet the condition." if spare > 0.5
+                                        else ", so you need to pass every course in the plan.")})
+    if target > 0 and plan["credits"] + 0.5 < target:
+        msgs.append({"level": "warn",
+                     "text": f"The most this tool can fit within the rules is {plan['credits']:.0f} credits, below the {target:.0f} you must pass. "
+                             "Check your condition letter, and ask your convener before you register."})
+    nyear = curr_yr + 1
+    summary = ""
+    if has_cond:
+        summary = (f"Condition {code or '(entered)'} for {nyear}: pass at least {target:.0f} credits"
+                   + (f" ({target_source})" if target_source else "")
+                   + (f", including {', '.join(must)}" if must else "")
+                   + f"; register for no more than {max_year:.0f} credits a year and {max_sem:.0f} a semester. "
+                   + "If you do not meet it, you will not be eligible to continue (RENN) and would need to appeal to the Readmission Appeal Committee.")
+    return {
+        "has_condition": has_cond,
+        "code": code,
+        "target": target,
+        "target_source": target_source,
+        "must_pass": must,
+        "max_year": max_year,
+        "max_sem": max_sem,
+        "planned": {"total": total, "s1": s1, "s2": s2},
+        "messages": msgs,
+        "summary": summary,
+        "suggested_plan": plan,
+        "earlier_defaults": int(condition.get("earlier_defaults") or 0),
+    }
+
+
 def run_student_planner_audit(req_json: str) -> str:
     """
     Browser/Pyodide entry point for the Student Self-Service Planner (`student.html`).
@@ -2091,6 +2204,12 @@ def run_student_planner_audit(req_json: str) -> str:
     gpa_val = float(req.get("gpa", 65.0))
     courses_in = req.get("courses", [])
     prop_clean = [str(c).strip().upper() for c in req.get("propose_courses", []) if str(c).strip()]
+    # Local addition (Dec 2026): the student's FEC condition and earlier FEC defaults
+    condition = req.get("condition") or {}
+    try:
+        earlier_defaults = max(0, int(condition.get("earlier_defaults") or 0))
+    except (TypeError, ValueError):
+        earlier_defaults = 0
 
     # Handle brand-new 1st-year planner with zero completed/current courses yet
     if not courses_in:
@@ -2129,7 +2248,7 @@ def run_student_planner_audit(req_json: str) -> str:
             "preg": prog,
             "pnam": PROG_DESCRIPTIONS.get(prog, prog),
             "ayosn": ayos_names.get(idx, f"Year {idx}"),
-            "pcode": "CONT" if yr < curr_yr else "",
+            "pcode": ("FECR" if yr < curr_yr and (curr_yr - yr) <= earlier_defaults else "CONT") if yr < curr_yr else "",
             "Cum": gpa_val,
             "Wghtd": gpa_val,
             "Term": gpa_val,
@@ -2221,8 +2340,13 @@ def run_student_planner_audit(req_json: str) -> str:
                     })
 
     student_md = render_audit_markdown(audit, student_mode=True)
+    try:
+        cond_check = student_condition_check(condition, audit, st0, feco, prop_clean, prog, start_yr, curr_yr)
+    except Exception as exc:  # never let the condition check break the planner
+        cond_check = {"error": str(exc)}
     return json.dumps(_clean_for_json({
         "empty_record": False,
+        "condition_check": cond_check,
         "audit": audit,
         "candidates": candidates,
         "student_markdown": student_md,
