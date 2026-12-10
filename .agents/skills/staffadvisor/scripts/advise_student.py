@@ -851,73 +851,77 @@ GA_NAMES = {
     "GA2": "Application of scientific and engineering knowledge",
     "GA3": "Engineering design",
     "GA4": "Investigations, experiments and data analysis",
-    "GA5": "Engineering methods, skills and tools, including IT",
+    "GA5": "Use of engineering tools",
     "GA6": "Professional and technical communication",
-    "GA7": "Impact of engineering activity",
-    "GA8": "Individual, team and multidisciplinary working",
+    "GA7": "The engineer and the world",
+    "GA8": "Individual and collaborative teamwork",
     "GA9": "Independent learning ability",
     "GA10": "Engineering professionalism",
-    "GA11": "Engineering management",
+    "GA11": "Project management and finance",
 }
+# Year limits from the Department's 2026 ECSA self-evaluation reports (Mechatronics,
+# Electrical, Electrical and Computer; section 1.6.4 and section 4.3):
+# - GA3 procedural design was assessed in EEE3088F until 2023 and in the programme's
+#   design course (EEE3097S EC, EEE3098S EE, EEE3099S ME) from 2024. Non-procedural
+#   design stays in EEE4113F.
+# - GA5 was assessed in the third-year course (EEE3096S ME and EC, EEE3100S EE) until
+#   2024 and in EEE4022 from 2025 (Robyn confirmed 2024, 10 Dec 2026).
+# - EEE4006C/EEE4051C (GA6, 8, 10, 11) became EEE4125C and MEC4063C (GA7, 8) became
+#   EEE4124C in 2022.
+# A course counts for the old route only if the student passed it by that year
+# (Robyn, 10 Dec 2026: it depends on when the student passed the course).
+GA3_EEE3088F_LAST = 2023
 GA5_THIRD_YEAR_LAST = 2024
 _P = ["EEE4022S", "EEE4022F"]          # final-year project, either semester
 _CAP = ["EEE4125C", "EEE4006C"]        # capstone design
 _IMP = ["EEE4124C", "MEC4063C"]        # impact of engineering
 # Each GA: a list of alternatives. An alternative is a list of groups, every
-# group needs one pass from its list. "passed_by" counts only passes by that year; "only_576" limits an alternative to the
+# group needs one pass from its list. "passed_by" maps a course to the last year
+# a pass in it counts for this GA; "only_576" limits an alternative to the
 # 576-credit curricula.
-GA_RULES_MECHATRONICS: Dict[str, List[Dict[str, Any]]] = {
-    "GA1": [{"all": [_P]}],
-    "GA2": [{"all": [["EEE4118F", "EEE4119F", "EEE4120F"]]}],
-    "GA3": [{"all": [["EEE3099S"], ["EEE4113F"]]}],
-    "GA4": [{"all": [_P]}],
-    # GA5 moved to EEE4022: the third-year course counts only if the student passed it
-    # while it was still the GA5 course (Robyn, 10 Dec 2026). Last year the ECSA evidence
-    # folders tag EEE3096S/EEE3100S for GA5 is 2024.
-    "GA5": [{"all": [_P]}, {"all": [["EEE3096S"]], "passed_by": GA5_THIRD_YEAR_LAST}],
-    "GA6": [{"all": [_P, _CAP]}],
-    "GA7": [{"all": [["EEE4113F"], _IMP]}],
-    "GA8": [{"all": [_P, ["EEE4113F"], _CAP, _IMP]}],
-    "GA9": [{"all": [_P]}],
-    "GA10": [{"all": [["EEE4113F"], _CAP]}],
-    "GA11": [{"all": [["EEE4125C", "EEE4051C"]]}],
+
+
+def _ga_rules(ga2: List[str], design: str, ga5_course: str) -> Dict[str, List[Dict[str, Any]]]:
+    return {
+        "GA1": [{"all": [_P]}],
+        "GA2": [{"all": [list(ga2)]}],
+        "GA3": [{"all": [[design], ["EEE4113F"]]},
+                {"all": [["EEE3088F"], ["EEE4113F"]], "passed_by": {"EEE3088F": GA3_EEE3088F_LAST}}],
+        "GA4": [{"all": [_P]}],
+        "GA5": [{"all": [_P]}, {"all": [[ga5_course]], "passed_by": {ga5_course: GA5_THIRD_YEAR_LAST}}],
+        "GA6": [{"all": [_P, _CAP]}],
+        "GA7": [{"all": [["EEE4113F"], _IMP]}],
+        "GA8": [{"all": [_P, ["EEE4113F"], _CAP, _IMP]}],
+        "GA9": [{"all": [_P]}],
+        "GA10": [{"all": [["EEE4113F"], _CAP]}],
+        "GA11": [{"all": [["EEE4125C", "EEE4051C"]]}],
+    }
+
+
+GA_RULES_MECHATRONICS = _ga_rules(["EEE4118F", "EEE4119F", "EEE4120F"], "EEE3099S", "EEE3096S")
+GA_RULES_BY_PROGRAMME: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
+    "EB011": GA_RULES_MECHATRONICS,
+    "EB009": _ga_rules(["EEE4118F", "EEE4121F", "EEE4126F"], "EEE3098S", "EEE3100S"),
+    "EB022": _ga_rules(["EEE4118F", "EEE4120F", "EEE4121F"], "EEE3097S", "EEE3096S"),
 }
 # Older or special-permission codes still count as passes but are not offered
 # as the way to meet a GA (EEE4022F only by special permission, Robyn 9 Dec 2026).
 GA_OLD_CODES = {"EEE4022F", "EEE4006C", "MEC4063C", "EEE4051C"}
-GA_RULES_SOURCE = ("Mechatronics FEC spreadsheet GA formulas (July 2026 template), checked on 10 Dec 2026 "
-                   "against the GA tags on the Department's ECSA evidence folders (2018 to 2026): every course "
-                   "the rules use is tagged for that GA. A GA is met by passing the courses shown.")
-
-
-def _ga_rules_like_mechatronics(ga2: List[str], ga3_course: str, ga5_course: str) -> Dict[str, List[Dict[str, Any]]]:
-    rules = {k: [dict(a) for a in v] for k, v in GA_RULES_MECHATRONICS.items()}
-    rules["GA2"] = [{"all": [list(ga2)]}]
-    rules["GA3"] = [{"all": [[ga3_course], ["EEE4113F"]]}]
-    # GA5 moved to EEE4022; the third-year course counts only if passed by 2024.
-    rules["GA5"] = [{"all": [_P]}, {"all": [[ga5_course]], "passed_by": GA5_THIRD_YEAR_LAST}]
-    return rules
-
-
-# DRAFT rules for Electrical (EB009/EB809) and Electrical and Computer (EB022/EB822),
-# 10 Dec 2026. Built the same way as the Mechatronics sheet, from the GA tags on the
-# ECSA evidence folders: GA2 from the programme's GA2-tagged electives, GA3 from its
-# GA3-tagged third-year design course plus EEE4113F, GA5 from EEE4022 or its
-# GA5-tagged third-year course. GA1 and GA4 to GA11 use the common final-year core.
-# Not yet confirmed by those programmes' conveners.
-GA_RULES_BY_PROGRAMME: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
-    "EB011": GA_RULES_MECHATRONICS,
-    "EB009": _ga_rules_like_mechatronics(["EEE4118F", "EEE4121F", "EEE4126F"], "EEE3098S", "EEE3100S"),
-    "EB022": _ga_rules_like_mechatronics(["EEE4118F", "EEE4120F", "EEE4121F"], "EEE3097S", "EEE3096S"),
-}
+_GA_COMMON = ("GA1, GA4 and GA9 in EEE4022; GA6 in EEE4022 and EEE4125C; GA7 in EEE4113F and EEE4124C; GA8 in "
+              "EEE4022, EEE4113F, EEE4124C and EEE4125C; GA10 in EEE4113F and EEE4125C; GA11 in EEE4125C. GA3 "
+              "through EEE3088F only if passed in 2023 or earlier, GA5 through the third-year course only if "
+              "passed in 2024 or earlier. A GA is met by passing the courses shown.")
+GA_RULES_SOURCE = ("Exit-level GA courses from the Department's 2026 ECSA report for Mechatronics (section 4.3), "
+                   "which agree with your FEC spreadsheet formulas: GA2 in EEE4118F, EEE4119F or EEE4120F; GA3 in "
+                   "EEE3099S and EEE4113F; GA5 in EEE4022 or EEE3096S. " + _GA_COMMON)
 GA_SOURCE_BY_PROGRAMME = {
     "EB011": GA_RULES_SOURCE,
-    "EB009": ("DRAFT for Electrical: built like the Mechatronics FEC sheet rules from the GA tags on the "
-              "Department's ECSA evidence folders (GA2: EEE4118F, EEE4121F or EEE4126F; GA3: EEE3098S and "
-              "EEE4113F; GA5: EEE4022, or EEE3100S passed in 2024 or earlier). Not yet confirmed by the Electrical convener."),
-    "EB022": ("DRAFT for Electrical and Computer: built like the Mechatronics FEC sheet rules from the GA tags "
-              "on the Department's ECSA evidence folders (GA2: EEE4118F, EEE4120F or EEE4121F; GA3: EEE3097S "
-              "and EEE4113F; GA5: EEE4022, or EEE3096S passed in 2024 or earlier). Not yet confirmed by the ECE convener."),
+    "EB009": ("Exit-level GA courses from the Department's 2026 ECSA report for Electrical Engineering (section 4.3): "
+              "GA2 in EEE4118F, EEE4121F or EEE4126F; GA3 in EEE3098S and EEE4113F; GA5 in EEE4022 or EEE3100S. "
+              + _GA_COMMON),
+    "EB022": ("Exit-level GA courses from the Department's 2026 ECSA report for Electrical and Computer "
+              "Engineering (section 4.3): GA2 in EEE4118F, EEE4120F or EEE4121F; GA3 in EEE3097S and EEE4113F; "
+              "GA5 in EEE4022 or EEE3096S. " + _GA_COMMON),
 }
 
 
@@ -925,8 +929,8 @@ def _ga_alt_text(alt: Dict[str, Any]) -> str:
     parts = [" or ".join(g) if len(g) > 1 else g[0] for g in alt["all"]]
     parts = [f"({p})" if " or " in p and len(alt["all"]) > 1 else p for p in parts]
     txt = " and ".join(parts)
-    if alt.get("passed_by"):
-        txt += f" (passed in {alt['passed_by']} or earlier)"
+    for code, yr in (alt.get("passed_by") or {}).items():
+        txt += f" ({code} passed in {yr} or earlier)"
     return txt + (" (576-credit curricula only)" if alt.get("only_576") else "")
 
 
@@ -949,9 +953,9 @@ def ga_status(passed: Set[str], registered: Set[str], planned: Set[str], rcurcr:
             for alt in live:
                 hits = []
                 apool = pool
-                if alt.get("passed_by"):
-                    # only passes on record by that year count; this year's and planned courses do not
-                    apool = {c for c in passed if (pass_years or {}).get(c, 9999) <= alt["passed_by"]}
+                for code, yr in (alt.get("passed_by") or {}).items():
+                    # only a pass on record by that year counts; this year's or a planned course does not
+                    apool = apool - {code} if (code not in passed or (pass_years or {}).get(code, 9999) > yr) else apool
                 for grp in alt["all"]:
                     hit = next((c for c in grp if _has(apool, c)), None)
                     if hit is None:
@@ -978,7 +982,7 @@ def ga_status(passed: Set[str], registered: Set[str], planned: Set[str], rcurcr:
             "status": status,
             "evidence": evidence,
             "needs": needs,
-            "rule": " or ".join(_ga_alt_text(a) for a in live),
+            "rule": "; or ".join(_ga_alt_text(a) for a in live),
         })
     return out
 
@@ -1080,7 +1084,7 @@ def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
         "programme_supported_for_ga": ga_supported,
         "ga_source": GA_SOURCE_BY_PROGRAMME.get(std_prog) if ga_supported else
         "No graduate attribute rules are set for this programme.",
-        "ga_rules_draft": std_prog in ("EB009", "EB022"),
+        "ga_rules_draft": False,
         "items": items,
         "graduate_attributes": gas,
         "ga_outstanding": ga_out,

@@ -116,7 +116,7 @@ async function initEngine() {
     pill.textContent = "Loading FECCheck rules (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210ga2";
+    const v = "?v=20261210ga3";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py"] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py"] },

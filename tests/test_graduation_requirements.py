@@ -52,13 +52,21 @@ assert "ASL1200S" not in ids and "CON2026S" not in ids, ids
 assert "graduate attributes (11)" in g["summary"] and "vacation work (1)" in g["summary"], g["summary"]
 print("OK graduation requirements")
 
-# Draft rules for Electrical and ECE (made-up passes)
+# Electrical and ECE rules (from the 2026 ECSA reports; made-up passes)
 r9 = a.GA_RULES_BY_PROGRAMME["EB009"]
 st = {x["id"]: x["status"] for x in a.ga_status({"EEE4121F", "EEE3098S", "EEE4113F", "EEE3100S"}, set(), set(), 576, r9, {"EEE3100S": 2023})}
 assert st["GA2"] == st["GA3"] == st["GA5"] == "met" and st["GA1"] == "outstanding", st
 r22 = a.GA_RULES_BY_PROGRAMME["EB022"]
 st = {x["id"]: x["status"] for x in a.ga_status({"EEE4120F", "EEE3097S", "EEE4113F", "EEE3096S"}, set(), set(), 576, r22, {"EEE3096S": 2024})}
 assert st["GA2"] == st["GA3"] == st["GA5"] == "met", st
-assert a.GA_RULES_MECHATRONICS["GA3"] == [{"all": [["EEE3099S"], ["EEE4113F"]]}]   # Mechatronics untouched
+assert a.GA_RULES_MECHATRONICS["GA3"][0] == {"all": [["EEE3099S"], ["EEE4113F"]]}
 assert a.ga_status({"EEE3100S"}, set(), set(), 576, r9, {"EEE3100S": 2025})[4]["status"] == "outstanding"   # passed after the change
-print("OK draft EB009/EB022")
+# GA3 through EEE3088F only if passed by 2023 (procedural design moved to the design courses in 2024)
+st = {x["id"]: x["status"] for x in a.ga_status({"EEE3088F", "EEE4113F"}, set(), set(), 576, None, {"EEE3088F": 2023, "EEE4113F": 2025})}
+assert st["GA3"] == "met", st
+st = {x["id"]: x for x in a.ga_status({"EEE3088F", "EEE4113F"}, set(), set(), 576, None, {"EEE3088F": 2024, "EEE4113F": 2025})}
+assert st["GA3"]["status"] == "outstanding" and st["GA3"]["needs"] == ["EEE3099S"], st["GA3"]
+# 3088F passed by 2023 and 4113F registered this year: met once 4113F passes
+st = {x["id"]: x["status"] for x in a.ga_status({"EEE3088F"}, {"EEE4113F"}, set(), 576, None, {"EEE3088F": 2022})}
+assert st["GA3"] == "registered", st
+print("OK EB009/EB022 and year limits")
