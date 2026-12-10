@@ -3355,20 +3355,19 @@ def concession_condition(basis: Dict[str, Any], code: str) -> str:
     vac, comp = f["vac"], f["comp"]
     extras = _extras_clause(vac, comp)
     if f["extras_only"]:
-        k = len(vac) + int(comp)
-        return f"{f['When']}, {extras}, the last {'requirement' if k == 1 else 'requirements'} for your degree."
+        # No "the last requirement for your degree" (Robyn, 10 Dec 2026)
+        return f"{f['When']}, {extras}."
     if not f["has_plan"] and f["need"] < f["thr"] - 0.5:
         core = [c for c in _need_credits(basis)[1] if c not in ("EEE1000X", "EEE3000X", "COMPSTUD")]
         return (f"{f['When']}, pass the remaining {f['need']:.0f} credits you need for your degree"
                 + (f", including {_course_list(core)}." if core else "."))
     if f["specific"]:
         clash = _clash_sentences(f["plan"])
+        # No "the last course(s) you need for your degree" (Robyn, 10 Dec 2026)
         if f["complete"] and extras:
-            return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}. Also {extras}. "
-                             "These are the last requirements for your degree."] + clash)
+            return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}. Also {extras}."] + clash)
         if f["complete"]:
-            return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}, "
-                             f"the last {'course' if n == 1 else 'courses'} you need for your degree."] + clash)
+            return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}."] + clash)
         return " ".join([f"{f['When']}, pass {_sem_phrase(f['plan'])}"
                          f" ({f['planned']:.0f} credits{'' if n == 1 else ' in all'})."]
                         + _elective_short_sentences(f["plan"], f["nyear"]) + clash)

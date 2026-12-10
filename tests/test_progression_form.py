@@ -143,15 +143,14 @@ print("absent project OK")
 
 # Final-year students: vacation work and complementary studies not yet passed are on the list (Robyn, 10 Dec 2026)
 c3 = json.loads(a.run_browser_cohort_triage(open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read(), "eoy-exam", ""))["by_id"]["FINALC003"]["form_basis"]
-assert a.concession_condition(c3, "FECR") == "In 2027, pass EEE4022S (40 credits) in Semester 2, the last course you need for your degree."
+assert a.concession_condition(c3, "FECR") == "In 2027, pass EEE4022S (40 credits) in Semester 2."   # no "the last course you need" (Robyn, 10 Dec)
 v3 = dict(c3, cmissing=["EEE4022S", "EEE3000X"])
-assert a.concession_condition(v3, "FECR") == ("In 2027, pass EEE4022S (40 credits) in Semester 2. Also complete your vacation work (EEE3000X). "
-                                             "These are the last requirements for your degree."), a.concession_condition(v3, "FECR")
+assert a.concession_condition(v3, "FECR") == ("In 2027, pass EEE4022S (40 credits) in Semester 2. Also complete your vacation work (EEE3000X)."), a.concession_condition(v3, "FECR")
 assert "If you do not complete all of these" in a.concession_instruction(v3, "FECR")
 vc3 = dict(c3, cmissing=["EEE4022S", "COMPSTUD", "EEE1000X", "EEE3000X"])
 assert "Also pass an approved complementary studies course (COMPSTUD) and complete your vacation work (EEE1000X and EEE3000X)." in a.concession_condition(vc3, "FECR")
 only = dict(fin["FINALA001"]["form_basis"], cmissing=["EEE3000X"])
-assert a.concession_condition(only, "FECC") == "In 2027, complete your vacation work (EEE3000X), the last requirement for your degree."
+assert a.concession_condition(only, "FECC") == "In 2027, complete your vacation work (EEE3000X)."
 assert "You still need 0 credits" not in a.concession_instruction(only, "FECC")
 # Not in the final year: Yunus's general wording, no vacation work sentence
 assert "vacation work" not in a.concession_condition(tri["ABCDEF002"]["form_basis"], "FECR")
@@ -201,7 +200,7 @@ _cb = tri["ABCDEF002"]["form_basis"]
 _cc = dict(_cb, plan_next_year=pc_, cmissing=list(pc_["S1"]) + list(pc_["S2"]), totalcr=float(_cb["rcurcr"]) - pc_["credits"])
 _ct = a.concession_condition(_cc, "FECR")
 assert _ct == ("In 2027, pass EEE3091F (16 credits), EEE3092F (16 credits), EEE4118F (16 credits) and EEE4119F (16 credits) in "
-               "Semester 1, and EEE4022S (40 credits) in Semester 2, the last courses you need for your degree. EEE4119F and EEE3091F "
+               "Semester 1, and EEE4022S (40 credits) in Semester 2. EEE4119F and EEE3091F "
                "have a lecture clash on the 2027 timetable (Wednesday 10:00 to 12:00), so you need the programme convener's approval "
                "to take them together."), _ct
 assert a.concession_instruction(_cc, "FECR").count("have a lecture clash") == 1
