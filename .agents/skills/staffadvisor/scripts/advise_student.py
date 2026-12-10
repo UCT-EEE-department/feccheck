@@ -859,18 +859,22 @@ GA_NAMES = {
     "GA10": "Engineering professionalism",
     "GA11": "Engineering management",
 }
+GA5_THIRD_YEAR_LAST = 2024
 _P = ["EEE4022S", "EEE4022F"]          # final-year project, either semester
 _CAP = ["EEE4125C", "EEE4006C"]        # capstone design
 _IMP = ["EEE4124C", "MEC4063C"]        # impact of engineering
 # Each GA: a list of alternatives. An alternative is a list of groups, every
-# group needs one pass from its list. "only_576" limits an alternative to the
+# group needs one pass from its list. "passed_by" counts only passes by that year; "only_576" limits an alternative to the
 # 576-credit curricula.
 GA_RULES_MECHATRONICS: Dict[str, List[Dict[str, Any]]] = {
     "GA1": [{"all": [_P]}],
     "GA2": [{"all": [["EEE4118F", "EEE4119F", "EEE4120F"]]}],
     "GA3": [{"all": [["EEE3099S"], ["EEE4113F"]]}],
     "GA4": [{"all": [_P]}],
-    "GA5": [{"all": [_P]}, {"all": [["EEE3096S"]], "only_576": True}],
+    # GA5 moved to EEE4022: the third-year course counts only if the student passed it
+    # while it was still the GA5 course (Robyn, 10 Dec 2026). Last year the ECSA evidence
+    # folders tag EEE3096S/EEE3100S for GA5 is 2024.
+    "GA5": [{"all": [_P]}, {"all": [["EEE3096S"]], "passed_by": GA5_THIRD_YEAR_LAST}],
     "GA6": [{"all": [_P, _CAP]}],
     "GA7": [{"all": [["EEE4113F"], _IMP]}],
     "GA8": [{"all": [_P, ["EEE4113F"], _CAP, _IMP]}],
@@ -890,9 +894,8 @@ def _ga_rules_like_mechatronics(ga2: List[str], ga3_course: str, ga5_course: str
     rules = {k: [dict(a) for a in v] for k, v in GA_RULES_MECHATRONICS.items()}
     rules["GA2"] = [{"all": [list(ga2)]}]
     rules["GA3"] = [{"all": [[ga3_course], ["EEE4113F"]]}]
-    # GA5 moved to EEE4022 after the 576-credit curricula (Robyn, 10 Dec 2026), so the
-    # third-year course counts only on those, as in the Mechatronics sheet.
-    rules["GA5"] = [{"all": [_P]}, {"all": [[ga5_course]], "only_576": True}]
+    # GA5 moved to EEE4022; the third-year course counts only if passed by 2024.
+    rules["GA5"] = [{"all": [_P]}, {"all": [[ga5_course]], "passed_by": GA5_THIRD_YEAR_LAST}]
     return rules
 
 
@@ -911,10 +914,10 @@ GA_SOURCE_BY_PROGRAMME = {
     "EB011": GA_RULES_SOURCE,
     "EB009": ("DRAFT for Electrical: built like the Mechatronics FEC sheet rules from the GA tags on the "
               "Department's ECSA evidence folders (GA2: EEE4118F, EEE4121F or EEE4126F; GA3: EEE3098S and "
-              "EEE4113F; GA5: EEE4022, or EEE3100S on the 576-credit curriculum). Not yet confirmed by the Electrical convener."),
+              "EEE4113F; GA5: EEE4022, or EEE3100S passed in 2024 or earlier). Not yet confirmed by the Electrical convener."),
     "EB022": ("DRAFT for Electrical and Computer: built like the Mechatronics FEC sheet rules from the GA tags "
               "on the Department's ECSA evidence folders (GA2: EEE4118F, EEE4120F or EEE4121F; GA3: EEE3097S "
-              "and EEE4113F; GA5: EEE4022, or EEE3096S on the 576-credit curriculum). Not yet confirmed by the ECE convener."),
+              "and EEE4113F; GA5: EEE4022, or EEE3096S passed in 2024 or earlier). Not yet confirmed by the ECE convener."),
 }
 
 
@@ -922,11 +925,14 @@ def _ga_alt_text(alt: Dict[str, Any]) -> str:
     parts = [" or ".join(g) if len(g) > 1 else g[0] for g in alt["all"]]
     parts = [f"({p})" if " or " in p and len(alt["all"]) > 1 else p for p in parts]
     txt = " and ".join(parts)
+    if alt.get("passed_by"):
+        txt += f" (passed in {alt['passed_by']} or earlier)"
     return txt + (" (576-credit curricula only)" if alt.get("only_576") else "")
 
 
 def ga_status(passed: Set[str], registered: Set[str], planned: Set[str], rcurcr: int,
-              rules: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> List[Dict[str, Any]]:
+              rules: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+              pass_years: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
     """Status of each GA: met, registered (met if this year's courses pass),
     planned (met if the planned courses pass) or outstanding."""
     rules = rules or GA_RULES_MECHATRONICS
@@ -942,8 +948,12 @@ def ga_status(passed: Set[str], registered: Set[str], planned: Set[str], rcurcr:
                             ("planned", passed | registered | planned)):
             for alt in live:
                 hits = []
+                apool = pool
+                if alt.get("passed_by"):
+                    # only passes on record by that year count; this year's and planned courses do not
+                    apool = {c for c in passed if (pass_years or {}).get(c, 9999) <= alt["passed_by"]}
                 for grp in alt["all"]:
-                    hit = next((c for c in grp if _has(pool, c)), None)
+                    hit = next((c for c in grp if _has(apool, c)), None)
                     if hit is None:
                         break
                     hits.append(hit)
@@ -956,6 +966,8 @@ def ga_status(passed: Set[str], registered: Set[str], planned: Set[str], rcurcr:
             # what is still missing, for the simplest live alternative
             best = None
             for alt in live:
+                if alt.get("passed_by"):
+                    continue   # can no longer be met this way
                 miss = [g for g in alt["all"] if not any(_has(passed, c) for c in g)]
                 if best is None or len(miss) < len(best):
                     best = miss
@@ -975,7 +987,8 @@ def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
                             passed: Set[str], registered: Set[str],
                             core_rows: "pd.DataFrame", necore: List[Dict[str, Any]],
                             cecore: List[Dict[str, Any]],
-                            planned: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+                            planned: Optional[Sequence[str]] = None,
+                            pass_years: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     """Everything still standing between the student and graduation."""
     planned_set = {str(c).strip().upper() for c in (planned or []) if str(c).strip()}
     pool_reg = registered - passed
@@ -1045,7 +1058,7 @@ def graduation_requirements(prog_code: str, rcurcr: int, totalcr: float,
     # Graduate attributes
     std_prog = prog_code[:2] + "0" + prog_code[3:]
     ga_supported = std_prog in GA_RULES_BY_PROGRAMME
-    gas = ga_status(passed, pool_reg, planned_set, rcurcr, GA_RULES_BY_PROGRAMME.get(std_prog)) if ga_supported else []
+    gas = ga_status(passed, pool_reg, planned_set, rcurcr, GA_RULES_BY_PROGRAMME.get(std_prog), pass_years) if ga_supported else []
     for g in gas:
         if g["status"] == "met":
             det = "Met by " + ", ".join(g["evidence"])
@@ -1378,7 +1391,8 @@ def build_audit_dict(
             "cmissing_raw": list(pcs["cmissing"]),
             "graduation_requirements": graduation_requirements(
                 prog_code, int(pcs["rcurcr"]), float(pcs["totalcr"]), passed_codes,
-                {c["course"] for c in curr_courses if c["status"].startswith(("Pending", "Registered"))}, core_rows, necore_summary, cecore_summary, propose_courses),
+                {c["course"] for c in curr_courses if c["status"].startswith(("Pending", "Registered"))}, core_rows, necore_summary, cecore_summary, propose_courses,
+                {str(k): int(v) for k, v in srecp_df.groupby("course")["yt"].min().items()} if not srecp_df.empty else {}),
         },
         "yearly_summary": ystats[["yr", "tt", "preg", "ayosn", "pcode", "TE", "CE", "Term", "Cum", "Wghtd"]].to_dict(orient="records"),
         "current_year_courses": curr_courses,

@@ -21,7 +21,7 @@ assert g["all_met"] and not g["ga_outstanding"] and len(g["graduate_attributes"]
 
 # Absent for EEE4022S: the project GAs are not done
 g = gr_for("synthetic_absent_project.csv", "ABSENT003")
-assert g["ga_outstanding"] == ["GA1", "GA4", "GA6", "GA8", "GA9"], g["ga_outstanding"]
+assert g["ga_outstanding"] == ["GA1", "GA4", "GA5", "GA6", "GA8", "GA9"], g["ga_outstanding"]   # EEE3096S passed after 2024
 ga1 = next(i for i in g["items"] if i["id"] == "GA1")
 assert ga1["detail"] == "Needs EEE4022S" and ga1["status"] == "outstanding"
 assert any(i["id"] == "EEE4022S" and i["status"] == "outstanding" for i in g["items"])
@@ -30,10 +30,11 @@ assert any(i["id"] == "EEE4022S" and i["status"] == "outstanding" for i in g["it
 P = {"EEE4022S", "EEE3099S", "EEE4113F", "EEE4125C", "MEC4063C", "EEE4119F"}
 st = {x["id"]: x["status"] for x in a.ga_status(P, set(), set(), 560)}
 assert all(v == "met" for v in st.values()), st          # MEC4063C counts for EEE4124C
-st = {x["id"]: x for x in a.ga_status({"EEE3096S"}, {"EEE4113F"}, {"EEE3099S"}, 576)}
-assert st["GA5"]["status"] == "met"                       # EEE3096S on the 576-credit curricula
+st = {x["id"]: x for x in a.ga_status({"EEE3096S"}, {"EEE4113F"}, {"EEE3099S"}, 576, pass_years={"EEE3096S": 2024})}
+assert st["GA5"]["status"] == "met"                       # EEE3096S passed while it was the GA5 course
 assert st["GA3"]["status"] == "planned"                   # EEE4113F registered, EEE3099S planned
-assert a.ga_status({"EEE3096S"}, set(), set(), 560)[4]["status"] == "outstanding"
+assert a.ga_status({"EEE3096S"}, set(), set(), 576, pass_years={"EEE3096S": 2025})[4]["status"] == "outstanding"
+assert a.ga_status(set(), {"EEE3096S"}, set(), 576)[4]["status"] == "outstanding"   # registered now: too late
 
 # Second-year student (2025 start, 560 cr): complementary studies and vac work outstanding,
 # no ASL1200S/CON2026S (core only on the 576-credit curricula)
@@ -53,11 +54,11 @@ print("OK graduation requirements")
 
 # Draft rules for Electrical and ECE (made-up passes)
 r9 = a.GA_RULES_BY_PROGRAMME["EB009"]
-st = {x["id"]: x["status"] for x in a.ga_status({"EEE4121F", "EEE3098S", "EEE4113F", "EEE3100S"}, set(), set(), 576, r9)}
+st = {x["id"]: x["status"] for x in a.ga_status({"EEE4121F", "EEE3098S", "EEE4113F", "EEE3100S"}, set(), set(), 576, r9, {"EEE3100S": 2023})}
 assert st["GA2"] == st["GA3"] == st["GA5"] == "met" and st["GA1"] == "outstanding", st
 r22 = a.GA_RULES_BY_PROGRAMME["EB022"]
-st = {x["id"]: x["status"] for x in a.ga_status({"EEE4120F", "EEE3097S", "EEE4113F", "EEE3096S"}, set(), set(), 576, r22)}
+st = {x["id"]: x["status"] for x in a.ga_status({"EEE4120F", "EEE3097S", "EEE4113F", "EEE3096S"}, set(), set(), 576, r22, {"EEE3096S": 2024})}
 assert st["GA2"] == st["GA3"] == st["GA5"] == "met", st
 assert a.GA_RULES_MECHATRONICS["GA3"] == [{"all": [["EEE3099S"], ["EEE4113F"]]}]   # Mechatronics untouched
-assert a.ga_status({"EEE3100S"}, set(), set(), 560, r9)[4]["status"] == "outstanding"   # GA5 via EEE4022 on 560
+assert a.ga_status({"EEE3100S"}, set(), set(), 576, r9, {"EEE3100S": 2025})[4]["status"] == "outstanding"   # passed after the change
 print("OK draft EB009/EB022")
