@@ -177,10 +177,25 @@ assert "EEE4022S" in pa_["S2"] and not [x for x in pa_["S1"] + pa_["S2"] if x in
 assert pa_["elective_shortfall"][0]["kind"] == "credits" and pa_["elective_shortfall"][0]["credits"] == 16
 pd_ = _plan(_fy + ["EEE3094S"], ["EEE4114F"])       # EEE4118F and EEE4119F blocked: never replaced by EEE4120F
 sh = [e for e in pd_["elective_shortfall"] if e["kind"] == "choice"]
-assert sh and sh[0]["needed"] == 1 and sh[0]["reasons"] == {"EEE4118F": "prerequisites not yet met", "EEE4119F": "prerequisites not yet met"}, pd_
+assert sh and sh[0]["needed"] == 1 and sh[0]["reasons"] == {"EEE4118F": "EEE3094S must be passed first", "EEE4119F": "EEE3094S must be passed first"}, pd_
 sd = " ".join(a._elective_short_sentences(pd_, 2027))
 assert sd == ("You also still need one more of EEE4117F, EEE4118F and EEE4119F, because at least two of these three are required for your degree. "
-              "In 2027, EEE4118F and EEE4119F cannot be planned (prerequisites not yet met)."), sd
+              "In 2027, EEE4118F and EEE4119F cannot be planned (EEE3094S must be passed first)."), sd
+# EEE3091F and EEE3092F still outstanding (Robyn, 10 Dec 2026): EEE4117F needs EEE3091F first and EEE4119F's lectures
+# clash with EEE3091F on the 2027 timetable, so one named elective fits. The text names both blocks, plans no
+# discontinued HUB4045F, and adds no elective that the second named course will cover anyway.
+pr_ = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], [])
+assert pr_["S1"] == ["EEE3091F", "EEE3092F", "EEE4118F", "HUB4049F"] and pr_["S2"] == ["EEE4022S"], pr_
+assert [e["kind"] for e in pr_["elective_shortfall"]] == ["choice"], pr_   # 16 + 16 now, the second named one later: 48
+sr = " ".join(a._elective_short_sentences(pr_, 2027))
+assert sr.endswith("In 2027, EEE4117F cannot be planned (EEE3091F must be passed first); "
+                   "EEE4119F cannot be planned (lecture clash with EEE3091F on the 2027 timetable)."), sr
+pr2 = _plan(["EEE3091F", "EEE3092F", "EEE4022S"], ["EEE4114F"])
+assert pr2["S1"] == ["EEE3091F", "EEE3092F", "EEE4118F"] and pr2["credits"] == 88, pr2   # no surplus HUB4049F
+# Third-year courses and the whole final year outstanding: one elective goes ahead of the final-year core so that
+# EEE4022S (40 credits) fits in Semester 2, instead of CML4607F and EEE4113F filling Semester 1
+pw_ = _plan(["EEE3091F", "EEE3092F"] + _fy, [])
+assert "EEE4022S" in pw_["S2"] and "EEE4118F" in pw_["S1"] and pw_["credits"] >= 120, pw_
 pg_ = _plan(["EEE4022S"], ["EEE4119F", "EEE4114F", "EEE4120F", "CML4607F", "EEE4113F", "EEE4125C", "EEE4124C"])
 assert pg_["S1"] == ["EEE4117F"] and pg_["S2"] == ["EEE4022S"] and not pg_["elective_shortfall"], pg_   # EEE4119F passed: one more is enough
 # Electrical and Computer: the third-year elective choice (two of CSC2042S, EEE3093S, EEE3094S) is planned as year 3

@@ -3015,7 +3015,27 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
         cred[sem] += cr
         return None
 
+    # EEE4022S (40 credits) needs a final-year elective first. When none is passed, one Semester 1
+    # elective is planned ahead of the other final-year courses (same curriculum year), so that a
+    # 10 or 16 credit core course does not crowd out the project. Skipped when a first to third
+    # year Semester 2 core course is outstanding, since the project cannot share that semester.
+    fyp_opts = [str(x) for item in (find_prereq_rule(fyp) or []) for x in (item if isinstance(item, (list, tuple)) else [item])]
+    named_first = [o for _n, opts in ne_rules for o in opts] + [o for o in elective_opts]
+    opener_due = (fyp in wanted and fyp_opts and not _prereqs_met(fyp, set(passed))
+                  and not [c for c in yr123 if sem_of(c) == 2])
+
+    def _open_project() -> None:
+        for o in dict.fromkeys(x for x in named_first if x in fyp_opts):
+            if (is_req_token_satisfied(o, passed)[0] or o in plan[1] + plan[2] or sem_of(o) != 1
+                    or (offered and o not in offered)):
+                continue
+            if try_add(o) is None:
+                return
+
     for c in order:
+        if opener_due and _curriculum_year(c, program) >= final_year:
+            opener_due = False
+            _open_project()
         why = try_add(c)
         if why:
             later.append((c, why))
@@ -3051,9 +3071,22 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
             if w2:
                 retried.append((c, w2))
     later = retried
+    def _named_future_cr(ce_opts: List[str]) -> float:
+        # Credits that the named choice still owes (courses the student must take in a later
+        # year anyway) and that also count towards this credit total. Counting them keeps the
+        # plan from adding an elective that the second named course will cover anyway.
+        tot = 0.0
+        for n_req, opts in ne_rules:
+            short = n_req - sum(1 for o in opts if _done(o) or _planned(o))
+            rem = sorted(float(COURSE_CREDITS.get(o, 16)) for o in opts
+                         if o in ce_opts and not (_done(o) or _planned(o)) and (not offered or o in offered))
+            if short > 0:
+                tot += sum(rem[:short])
+        return tot
+
     for cr_req, opts in ce_rules:
         for o in [x for x in opts if x in named] + [x for x in opts if x not in named]:
-            if sum(float(COURSE_CREDITS.get(x, 16)) for x in opts if _done(x) or _planned(x)) >= cr_req:
+            if sum(float(COURSE_CREDITS.get(x, 16)) for x in opts if _done(x) or _planned(x)) + _named_future_cr(opts) >= cr_req:
                 break
             if _done(o) or _planned(o):
                 continue
@@ -3062,20 +3095,45 @@ def plan_next_year(passed: Set[str], cmissing: List[str], program: str, yfdreg: 
             why = try_add(o)
             if why:
                 elective_why.setdefault(o, why)
+    def _detail(o: str, why: str) -> str:
+        # Name what blocks an elective, hard blocks first (a credit limit would hide them): the
+        # prerequisite still to pass, then the planned course whose lectures clash with it.
+        if not why or why.startswith("a later year") or why == "no longer offered":
+            return why
+        sem = sem_of(o)
+        effective = set(passed) | (set(plan[1]) if sem == 2 else set())
+        miss = []
+        for item in find_prereq_rule(o) or []:
+            alts = [str(x) for x in (item if isinstance(item, (list, tuple)) else [item])]
+            if not any(is_req_token_satisfied(x, effective)[0] for x in alts):
+                miss.append(" or ".join(alts))
+        if miss:
+            return f"{_join_and(miss)} must be passed first"
+        others: List[str] = []
+        for h in check_timetable_clashes(plan[sem] + [o])["hard_clashes"]:
+            lec = [t.upper() for t in h["entries"] if not t.endswith("_P")]
+            if o in lec:
+                others += [t for t in lec if t != o and t not in others]
+        if others:
+            return f"lecture clash with {_join_and(others)} on the 2027 timetable"
+        return why
+
     elective_short: List[Dict[str, Any]] = []
     elect_still = 0
     for n_req, opts in ne_rules:
         short = n_req - sum(1 for o in opts if _done(o) or _planned(o))
         if short > 0:
-            elect_still = max(elect_still, short)
+            elect_still += short
             elective_short.append({"kind": "choice", "needed": short, "n_req": n_req, "of": opts,
-                                   "reasons": {o: elective_why.get(o, "") for o in opts if not (_done(o) or _planned(o))}})
+                                   "reasons": {o: _detail(o, elective_why.get(o, "")) for o in opts if not (_done(o) or _planned(o))}})
     for cr_req, opts in ce_rules:
-        short_cr = cr_req - sum(float(COURSE_CREDITS.get(o, 16)) for o in opts if _done(o) or _planned(o))
+        # Net of the named courses still owed, which count towards this total too
+        short_cr = (cr_req - sum(float(COURSE_CREDITS.get(o, 16)) for o in opts if _done(o) or _planned(o))
+                    - _named_future_cr(opts))
         if short_cr > 0.5:
-            elect_still = max(elect_still, int(np.ceil(short_cr / 16.0)))
+            elect_still += int(np.ceil(short_cr / 16.0))
             elective_short.append({"kind": "credits", "credits": short_cr, "cr_req": cr_req,
-                                   "of": [o for o in opts if not offered or o in offered]})
+                                   "of": [o for o in opts if (not offered or o in offered) and not (_done(o) or _planned(o))]})
     # Re-try deferred courses whose prerequisite is now planned in Semester 1
     still: List[Tuple[str, str]] = []
     for c, why in later:
@@ -3214,8 +3272,9 @@ def _concession_facts(basis: Dict[str, Any], code: str) -> Optional[Dict[str, An
     # Robyn, 10 Dec 2026: a final-year student's list must include vacation work not yet passed
     # (and, on the same footing, complementary studies).
     final_year = complete or extras_only
-    elect_short_cr = max([16.0 * float(e.get("needed") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "choice"]
-                         + [float(e.get("credits") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "credits"] + [0.0])
+    # The credit shortfall is already net of the named courses still owed, so the two add up
+    elect_short_cr = (sum(16.0 * float(e.get("needed") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "choice")
+                      + sum(float(e.get("credits") or 0) for e in plan.get("elective_shortfall") or [] if e["kind"] == "credits"))
     return {"comp_cr": comp_cr, "elect_short_cr": elect_short_cr,
             "base": base, "on_leave": on_leave, "nyear": nyear, "need": need, "thr": thr, "plan": plan,
             "s1": s1, "s2": s2, "planned": planned, "has_plan": has_plan, "complete": complete,

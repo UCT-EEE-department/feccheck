@@ -5,7 +5,7 @@ const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
 const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
-const CACHE_SCHEMA_VER = "v7r1"; // local: bumped 10 Dec 2026 so cached plans use the 128/64 (ASPECT 120/60) limits
+const CACHE_SCHEMA_VER = "v8_20261210elec3"; // local: carries the page version, so each update (which bumps the version) rebuilds saved plans and texts
 const LOA_CODES = new Set(["LEAV", "LCNT", "LECR", "LFCC", "LECP", "LQUA", "LRCC", "LRNN", "LSUP"]);
 
 const LENS_INFO = {
@@ -218,7 +218,16 @@ async function saveTriageToIdb(cacheKey, byIdObj) {
     const db = await openCrsDb();
     await new Promise((res) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).put(byIdObj, `triage_${CACHE_SCHEMA_VER}_${cacheKey}`);
+      const store = tx.objectStore(STORE_NAME);
+      // local: drop saved triage from older versions, so old copies of student results do not pile up
+      const prefix = `triage_${CACHE_SCHEMA_VER}_`;
+      const keysReq = store.getAllKeys();
+      keysReq.onsuccess = () => {
+        for (const k of keysReq.result || []) {
+          if (typeof k === "string" && k.startsWith("triage_") && !k.startsWith(prefix)) store.delete(k);
+        }
+      };
+      store.put(byIdObj, prefix + cacheKey);
       tx.oncomplete = () => res();
       tx.onerror = () => res();
     });
@@ -1042,7 +1051,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210elec2";
+    const v = "?v=20261210elec3";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },
