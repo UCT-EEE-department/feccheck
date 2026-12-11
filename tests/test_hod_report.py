@@ -3,6 +3,7 @@
 Run: python3 tests/test_hod_report.py
 """
 import base64, io, json, os, re, sys, zipfile
+from xml.sax.saxutils import unescape
 REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO); sys.path.insert(0, os.path.join(REPO, ".agents/skills/staffadvisor/scripts"))
 import advise_student as a
@@ -27,7 +28,8 @@ docx = base64.b64decode(res["docx"])
 z = zipfile.ZipFile(io.BytesIO(docx))
 names = z.namelist()
 doc = z.read("word/document.xml").decode("utf-8")
-text = " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", doc))
+text = " ".join(unescape(t) for t in re.findall(r"<w:t[^>]*>([^<]*)</w:t>", doc))
+TITLE_TEXT = "Head of Department Report to the Faculty Examinations Committee"
 parts = "".join(z.read(n).decode("utf-8") for n in names if re.match(r"word/(document|header\d+|footer\d+)\.xml$", n))
 
 # Every marker of the template is filled, and the settings reach the report
@@ -64,6 +66,17 @@ for surname, first in re.findall(r'^"([A-Z]+),([A-Z]+)"', crs, re.M):
         assert word.encode() not in everything, word
 # House style: no em dashes, semicolons or exclamation marks in the generated text
 assert "—" not in text and ";" not in text and "!" not in text
+# The masthead with the UCT logo is on the first page itself, not in a page header that some viewers leave out
+# (Robyn, 11 Dec 2026: "where is the uct logo"), as the kit's PNG, and every picture has an id of its own
+assert doc.index("Faculty of Engineering") < doc.index(TITLE_TEXT)
+drels = z.read("word/_rels/document.xml.rels").decode("utf-8")
+logo = re.search(r'Id="rIdMastheadUct"[^>]*Target="([^"]+)"', drels).group(1)
+assert logo.endswith(".png") and "word/" + logo in names and 'title="University of Cape Town"' in doc
+assert 'r:embed="rIdMastheadUct"' in doc and 'r:embed="rIdMastheadEee"' in doc
+assert not any(b"svgBlip" in z.read(n) or b"<w:drawing>" in z.read(n) for n in names if re.match(r"word/header\d+\.xml$", n))
+pic_ids = [i for n in names if re.match(r"word/(document|header\d+|footer\d+)\.xml$", n)
+           for i in re.findall(r'<wp:docPr id="(\d+)"', z.read(n).decode("utf-8"))]
+assert len(pic_ids) == len(set(pic_ids)) and len(pic_ids) >= 2 + len(charts), pic_ids
 # Brand kit: tabular figures in tables, subheads in sentence case
 assert 'w14:numSpacing w14:val="tabular"' in doc
 assert "Students Coded" not in text
