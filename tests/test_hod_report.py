@@ -100,10 +100,10 @@ part = part if part.startswith("xl/") else "xl/" + part
 
 
 def as_text(m):
-    col, attrs, v = m.group(1), m.group(3), m.group(4)
-    if col == "A" or " t=" in attrs.replace(' t="n"', ""):
+    col, attrs, v = m.group(1), m.group(3).replace(' t="n"', ""), m.group(4)
+    if col == "A" or " t=" in attrs:
         return m.group(0)
-    return f'<c r="{col}{m.group(2)}"{attrs.replace(' t="n"', "")} t="inlineStr"><is><t>{v} (50%)</t></is></c>'
+    return f'<c r="{col}{m.group(2)}"{attrs} t="inlineStr"><is><t>{v} (50%)</t></is></c>'
 
 
 buf = io.BytesIO()

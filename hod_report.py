@@ -480,7 +480,8 @@ def table(rows, widths, header=True, keep=False):
 
 
 def txpr(sz=800, color=GREY, bold=False, wrap=True):
-    return (f'<c:txPr><a:bodyPr{"" if wrap else ' wrap="none"'}/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{sz}" b="{1 if bold else 0}">'
+    body = "<a:bodyPr/>" if wrap else '<a:bodyPr wrap="none"/>'
+    return (f'<c:txPr>{body}<a:lstStyle/><a:p><a:pPr><a:defRPr sz="{sz}" b="{1 if bold else 0}">'
             f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Montserrat"/>'
             '<a:cs typeface="Montserrat"/></a:defRPr></a:pPr><a:endParaRPr lang="en-GB"/></a:p></c:txPr>')
 
