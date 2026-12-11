@@ -4017,6 +4017,23 @@ def _level_of(ayos: str) -> str:
     return m.group(0) if m else "?"
 
 
+# Chart colours from the Department brand kit (UCT-EEE-department/uct-eee-brand-kit, in its order: UCT blue,
+# UCT dark blue, EBE green, UCT grey), plus a light tint of UCT grey for leave of absence or other.
+STATS_CHART_COLOURS = ["0098DB", "003C69", "09802D", "72808A", "C3CACF"]
+# Standing categories grouped for the charts (five groups, so five colours; the tables keep all nine)
+STATS_CHART_GROUPS = [
+    ("Qualify or continue (QUAL, CONT)", ("QUAL", "CONT")),
+    ("Results pending (QUAS, SUPP, FECP)", ("QUAS", "SUPP", "FECP")),
+    ("FEC review or concession (FECR, FECC)", ("FECR",)),
+    ("Recommended for exclusion (RENN)", ("RENN",)),
+    ("Leave of absence or other", ("LEAV", "OTHER")),
+]
+STATS_CHART_SHORT = {"QUAL": "Qualify (QUAL)", "CONT": "Continue (CONT)", "QUAS": "Qualify after supps (QUAS)",
+                     "SUPP": "Depends on supps (SUPP)", "FECP": "Conditional on supps (FECP)",
+                     "FECR": "FEC review or concession (FECR, FECC)", "RENN": "Recommended for exclusion (RENN)",
+                     "LEAV": "Leave of absence", "OTHER": "Other or not yet decided"}
+
+
 # Last year's codes followed in the statistics (Robyn, 10 Dec 2026: of the students coded RACC
 # last year, how many are CONT this year). LRCC is RACC with a leave of absence.
 STATS_FOLLOW_CODES = ("RACC", "LRCC")
@@ -4036,6 +4053,7 @@ def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam", yea
         "fch": blank(), "hons": blank(), "cr_registered": blank(), "cr_passed": blank(),
         "passed_all": blank(), "supps_pending": blank(), "aa_candidates": blank(),
         "at_or_past_np1": blank(), "levels": {}, "decided_by_convener": blank(), "not_processed": blank(),
+        "cat_by_level": {},
     }
 
     def add(key: str, prog: str, n: float = 1) -> None:
@@ -4099,9 +4117,251 @@ def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam", yea
         lvl = _level_of(str(tri.get("ayos_crs") or ""))
         out["levels"].setdefault(prog, {})
         out["levels"][prog][lvl] = out["levels"][prog].get(lvl, 0) + 1
+        cbl = out["cat_by_level"].setdefault(lvl, {})
+        cbl[cat] = cbl.get(cat, 0) + 1
     out["programmes"] = progs
     out["follow"] = follow
     return out
+
+
+def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, header: Any, pct: Any, bold: Any) -> None:
+    """Charts sheet (first) and Chart data sheet for the Department statistics workbook (Robyn, 11 Dec 2026:
+    "we also need graphs"). Department brand kit: Montserrat, series colours in the kit's order, values
+    labelled on the bars, and a caption under each chart instead of a title inside it. Counts only."""
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.chart.label import DataLabel, DataLabelList
+    from openpyxl.chart.shapes import GraphicalProperties
+    from openpyxl.chart.text import RichText
+    from openpyxl.drawing.line import LineProperties
+    from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties, RichTextProperties
+    from openpyxl.drawing.text import Font as DFont
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+
+    ink, light = "42454F", STATS_CHART_COLOURS[4]
+    yr = str(year or "").strip()
+    of_year = f" at the end of {yr}" if yr else ""
+
+    def _txt(size: float = 9, colour: str = ink, b: bool = False) -> Any:
+        cp = CharacterProperties(latin=DFont(typeface="Montserrat"), sz=int(size * 100), b=b, solidFill=colour)
+        return RichText(bodyPr=RichTextProperties(), p=[Paragraph(pPr=ParagraphProperties(defRPr=cp), endParaRPr=cp)])
+
+    def _bar(horizontal: bool = True, stacked: bool = False, pct_axis: bool = False, legend: bool = True) -> Any:
+        ch = BarChart()
+        ch.type = "bar" if horizontal else "col"
+        if stacked:
+            ch.grouping = "stacked"
+            ch.overlap = 100
+        ch.gapWidth = 60 if stacked else 70
+        ch.title = None
+        ch.x_axis.delete = False
+        ch.y_axis.delete = False
+        ch.x_axis.txPr = _txt(9)
+        ch.y_axis.txPr = _txt(8)
+        ch.x_axis.majorTickMark = "none"
+        ch.y_axis.majorTickMark = "none"
+        ch.x_axis.spPr = GraphicalProperties(ln=LineProperties(solidFill="BFC5CA", w=9525))
+        ch.y_axis.spPr = GraphicalProperties(ln=LineProperties(noFill=True))
+        ch.y_axis.majorGridlines.spPr = GraphicalProperties(ln=LineProperties(solidFill="E3E6E8", w=6350))
+        if horizontal:
+            ch.x_axis.scaling.orientation = "maxMin"   # first row of the table at the top
+            ch.y_axis.crosses = "max"                  # value axis along the bottom
+        if pct_axis:
+            ch.y_axis.scaling.min = 0
+            ch.y_axis.scaling.max = 100
+            ch.y_axis.majorUnit = 25
+            ch.y_axis.number_format = '0"%"'
+        if legend:
+            ch.legend.position = "b"
+            ch.legend.txPr = _txt(9)
+        else:
+            ch.legend = None
+        return ch
+
+    def _style_series(ch: Any, rows_: List[List[Any]], inside: bool, min_label: float = 0) -> None:
+        """Brand colour per series and values on the bars. Labels come in the number format of the Chart data
+        cells. A segment below min_label (or empty) gets no label, so small stacked segments stay readable."""
+        for i, ser in enumerate(ch.series):
+            col = STATS_CHART_COLOURS[min(i, len(STATS_CHART_COLOURS) - 1)]
+            ser.graphicalProperties = GraphicalProperties(solidFill=col, ln=LineProperties(solidFill="FFFFFF", w=12700))
+            dl = DataLabelList()
+            dl.showVal = True
+            dl.showLegendKey = dl.showCatName = dl.showSerName = dl.showPercent = dl.showBubbleSize = False
+            dl.dLblPos = "ctr" if inside else "outEnd"
+            dl.txPr = _txt(8, ("FFFFFF" if col != light else ink) if inside else ink, True)
+            off = {"showVal": False, "showLegendKey": False, "showCatName": False, "showSerName": False,
+                   "showPercent": False, "showBubbleSize": False}
+            dl.dLbl = [DataLabel(idx=j, **off) for j, r_ in enumerate(rows_)
+                       if r_[i + 1] is None or (inside and float(r_[i + 1]) < max(min_label, 0.5))]
+            ser.dLbls = dl
+
+    prog_label = lambda p: "All EEE programmes" if p == "TOTAL" else f"{p} {STATS_PROG_NAMES.get(p, '')}".strip()
+    allp = progs + ["TOTAL"]
+    cat = st["categories"]
+
+    # Chart data: the tables each chart is drawn from (also the table view of every chart)
+    cd = wb.create_sheet("Chart data")
+    cd.append(["The tables the charts on the Charts sheet are drawn from. Counts and percentages only, no names or student numbers."])
+    cd.column_dimensions["A"].width = 46
+
+    def _table(title: str, head: List[str], rows_: List[List[Any]], fmt: str = "0") -> tuple:
+        cd.append([])
+        cd.append([title])
+        cd.cell(row=cd.max_row, column=1).font = bold
+        header(cd, head)
+        h = cd.max_row
+        for r_ in rows_:
+            cd.append(r_)
+            for c_ in cd[cd.max_row][1:]:
+                c_.number_format = fmt   # the chart labels use this format
+        return h, cd.max_row
+
+    def _ref(h: int, last: int, ncols: int) -> tuple:
+        return (Reference(cd, min_col=2, max_col=1 + ncols, min_row=h, max_row=last),
+                Reference(cd, min_col=1, min_row=h + 1, max_row=last))
+
+    groups = [g for g, _ in STATS_CHART_GROUPS]
+
+    def _gcount(get) -> List[int]:
+        return [sum(get(k) for k in ks) for _, ks in STATS_CHART_GROUPS]
+
+    def _gpct(counts: List[int]) -> List[Any]:
+        n = sum(counts)
+        return [pct(c_, n) for c_ in counts]
+
+    # Charts sheet, moved to the front
+    wc = wb.create_sheet("Charts")
+    wb.move_sheet(wc, offset=-(len(wb.sheetnames) - 1))
+    wb.active = 0
+    wc.append([f"Department statistics in charts{of_year}"])
+    wc.cell(row=1, column=1).font = Font(name="Montserrat", size=12, bold=True)
+    wc.append(["Each student is counted under your decision on the FEC page where you made one, otherwise under FECCheck's code "
+               "for the chosen FEC stage. The numbers behind each chart are on the Chart data sheet. To use a chart in a report, "
+               "click it, then copy and paste it."])
+    wc.row_dimensions[2].height = 44
+    wc.column_dimensions["A"].width = 97
+    state = {"row": 4, "fig": 0}
+
+    def _place(ch: Any, height_cm: float, caption: str) -> None:
+        state["fig"] += 1
+        r0 = state["row"]
+        if ch is not None:
+            ch.width, ch.height = 18, height_cm
+            wc.add_chart(ch, f"A{r0}")
+            span = int(-(-height_cm // 0.529)) + 1          # rows of 15 pt (0.529 cm) under the chart
+            for r_ in range(r0, r0 + span):
+                wc.row_dimensions[r_].height = 15
+            r0 += span
+        text = f"Figure {state['fig']}. {caption}"
+        wc.cell(row=r0, column=1, value=text)
+        wc.row_dimensions[r0].height = 14 * (-(-len(text) // 85)) + 2
+        state["row"] = r0 + 3
+
+    # Figure 1: standing, all EEE programmes, by category
+    f1_rows = [[STATS_CHART_SHORT.get(k, k), cat[k].get("TOTAL", 0)] for k, _ in STATS_CATEGORIES]
+    h, last = _table("Figure 1. Standing, all EEE programmes (number of students)", ["Standing", "Students"], f1_rows)
+    ch = _bar(legend=False)
+    data, cats = _ref(h, last, 1)
+    ch.add_data(data, titles_from_data=True)
+    ch.set_categories(cats)
+    _style_series(ch, f1_rows, inside=False)
+    _place(ch, 9, f"Standing of the {st['students'].get('TOTAL', 0)} EEE undergraduates in the CRS{of_year}, number of "
+                  "students in each category.")
+
+    # Figure 2: standing by programme, % of each programme's students (five groups)
+    cnt_rows, pct_rows = [], []
+    for p in allp:
+        cs = _gcount(lambda k, p=p: cat[k].get(p, 0))
+        cnt_rows.append([prog_label(p)] + cs)
+        pct_rows.append([prog_label(p)] + _gpct(cs))
+    _table("Figure 2 counts. Standing by programme (number of students)", ["By programme"] + groups, cnt_rows)
+    h, last = _table("Figure 2. Standing by programme (% of the programme's students)", ["By programme"] + groups, pct_rows,
+                     '0"%"')
+    ch = _bar(stacked=True, pct_axis=True)
+    data, cats = _ref(h, last, len(groups))
+    ch.add_data(data, titles_from_data=True)
+    ch.set_categories(cats)
+    _style_series(ch, pct_rows, inside=True, min_label=5)
+    _place(ch, 10, "Standing by programme, as a percentage of each programme's students. Segments under 5% are not labelled; "
+                   "the counts are on the Chart data sheet.")
+
+    # Figure 3: standing by year of study (CRS academic year), all programmes
+    cbl = st.get("cat_by_level") or {}
+    lvls = sorted(cbl, key=lambda l_: (not l_.isdigit(), l_))
+    lab = lambda l_: f"Year {l_}" if l_.isdigit() else "Year not shown"
+    cnt_rows = [[lab(l_)] + _gcount(lambda k, l_=l_: cbl[l_].get(k, 0)) for l_ in lvls]
+    pct_rows = [[r_[0]] + _gpct(r_[1:]) for r_ in cnt_rows]
+    _table("Figure 3 counts. Standing by year of study, all EEE programmes (number of students)", ["Year of study"] + groups, cnt_rows)
+    h, last = _table("Figure 3. Standing by year of study, all EEE programmes (% of the students in that year)",
+                     ["Year of study"] + groups, pct_rows, '0"%"')
+    if pct_rows:
+        ch = _bar(horizontal=False, stacked=True, pct_axis=True)
+        data, cats = _ref(h, last, len(groups))
+        ch.add_data(data, titles_from_data=True)
+        ch.set_categories(cats)
+        _style_series(ch, pct_rows, inside=True, min_label=5)
+        _place(ch, 10, "Standing by year of study on the CRS, all EEE programmes, as a percentage of the students in each year. "
+                       "Segments under 5% are not labelled.")
+    else:
+        _place(None, 0, "Standing by year of study: no year of study was found on the CRS.")
+
+    # Figure 4: headline rates by programme
+    good = {p: cat["QUAL"].get(p, 0) + cat["CONT"].get(p, 0) for p in allp}
+    rate_rows = [[prog_label(p), pct(good[p], st["students"].get(p, 0)),
+                  pct(st["cr_passed"].get(p, 0), st["cr_registered"].get(p, 0))] for p in allp]
+    h, last = _table("Figure 4. Headline rates by programme (%)",
+                     ["By programme", "Qualify or continue without conditions (% of students)",
+                      "Credits passed (% of credits registered)"], rate_rows, '0"%"')
+    ch = _bar(pct_axis=True)
+    data, cats = _ref(h, last, 2)
+    ch.add_data(data, titles_from_data=True)
+    ch.set_categories(cats)
+    _style_series(ch, rate_rows, inside=False)
+    _place(ch, 11, "Students who qualify or continue without conditions (QUAL or CONT), as a percentage of the students "
+                   "reviewed, and credits passed this year as a percentage of credits registered (before supplementary and "
+                   "deferred results).")
+
+    # Figure 5: qualifiers by class of degree
+    q_rows = []
+    for p in progs:
+        q = cat["QUAL"].get(p, 0)
+        if q:
+            f_, h_ = st["fch"].get(p, 0), st["hons"].get(p, 0)
+            q_rows.append([prog_label(p), f_, h_, max(q - f_ - h_, 0)])
+    h, last = _table("Figure 5. Qualifiers by class of degree (number of students)",
+                     ["Qualifiers", "First-class honours (FCH)", "Honours (HONS)", "Without honours"], q_rows)
+    if q_rows:
+        ch = _bar(stacked=True)
+        data, cats = _ref(h, last, 3)
+        ch.add_data(data, titles_from_data=True)
+        ch.set_categories(cats)
+        _style_series(ch, q_rows, inside=True)
+        _place(ch, max(6, 2.5 + 1.2 * len(q_rows)), "Students who qualify (QUAL), by programme and class of degree "
+                                                    "(FB9.2), number of students.")
+    else:
+        _place(None, 0, "Qualifiers by class of degree: no student qualifies (QUAL) in this CRS.")
+
+    # Figure 6: students coded RACC or LRCC last year, by their code this year
+    fl = st.get("follow") or {}
+    ly, ty = fl.get("last_year") or "last year", fl.get("year") or "this year"
+    now = fl.get("now") or {}
+    r_rows = [[c_, now[c_].get("TOTAL", 0)] for c_ in sorted(now, key=lambda c_: (c_ != "CONT", c_ != "QUAL", c_))]
+    h, last = _table(f"Figure 6. Students coded RACC or LRCC for {ly}, by their code for {ty} (number of students)",
+                     [f"Coded RACC or LRCC for {ly}", "Students"], r_rows)
+    if r_rows:
+        ch = _bar(legend=False)
+        data, cats = _ref(h, last, 1)
+        ch.add_data(data, titles_from_data=True)
+        ch.set_categories(cats)
+        _style_series(ch, r_rows, inside=False)
+        tot = (fl.get("total") or {}).get("TOTAL", 0)
+        who = "The one student" if tot == 1 else f"The {tot} students"
+        _place(ch, max(5, 2.5 + 1.0 * len(r_rows)), f"{who} coded RACC or LRCC on the CRS for {ly}, by their code for {ty}. "
+               "Details on the RACC last year sheet.")
+    else:
+        _place(None, 0, f"No student in this CRS was coded RACC or LRCC for {ly}, so there is no chart.")
+    for i in range(2, 8):
+        cd.column_dimensions[get_column_letter(i)].width = 16
 
 
 def generate_department_stats_base64(payload_json: str) -> str:
@@ -4145,27 +4405,14 @@ def generate_department_stats_base64(payload_json: str) -> str:
     ws.append(["Each student is counted once: your decision on the FEC page where you made one, otherwise FECCheck's code for the chosen FEC stage. QUAL with FCH or HONS counts as QUAL."])
     ws.append([])
     header(ws, ["Category"] + cols)
-    first_cat_row = ws.max_row + 1
     for k, label in STATS_CATEGORIES:
         ws.append([label] + [st["categories"][k].get(p, 0) for p in cols])
     ws.append(["Total"] + [st["students"].get(p, 0) for p in cols])
     for c in ws[ws.max_row]:
         c.font = bold
-    last_cat_row = ws.max_row - 1
     ws.column_dimensions["A"].width = 62
     for i in range(2, len(cols) + 2):
         ws.column_dimensions[ox_col_letter(i)].width = 11
-    chart = BarChart()
-    chart.type = "bar"
-    chart.grouping = "stacked"
-    chart.overlap = 100
-    chart.title = "Standing by programme"
-    data = Reference(ws, min_col=2, max_col=1 + len(progs), min_row=first_cat_row - 1, max_row=last_cat_row)
-    cats = Reference(ws, min_col=1, min_row=first_cat_row, max_row=last_cat_row)
-    chart.add_data(data, titles_from_data=True)
-    chart.set_categories(cats)
-    chart.height, chart.width = 10, 22
-    ws.add_chart(chart, f"A{ws.max_row + 3}")
 
     # Sheet 2: headline figures (sections 1 to 3)
     fl = st["follow"]
@@ -4263,6 +4510,8 @@ def generate_department_stats_base64(payload_json: str) -> str:
     for i in range(2, len(fcols) + 2):
         ws4.column_dimensions[ox_col_letter(i)].width = 11
 
+    _stats_charts(wb, st, progs, payload.get("year", ""), header, pct, bold)
+
     notes = wb.create_sheet("Notes")
     for line in [
         "Department statistics from the FEC page (local copy of Fred Nicolls's feccheck). Counts only: no names or student numbers are in this workbook.",
@@ -4272,10 +4521,13 @@ def generate_department_stats_base64(payload_json: str) -> str:
         "N+1: FECCheck counts EEE years from the years on record, so a year on leave with no registration does not count. FECCheck shows N+1 but never changes a code because of it.",
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction applies only to BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3).",
         "RACC last year: students whose CRS year line for last year shows RACC (the RAC's concession to continue in the same faculty and programme, UCT Glossary of Higher Education Planning Terms) or LRCC (FECCheck's leave-of-absence form of RACC), counted by their code for this year: your decision where you made one on the FEC page, otherwise FECCheck's code for the chosen FEC stage. Only students in this CRS are counted, so a student coded RACC last year who is not registered this year is not included.",
+        "Charts: the Charts sheet comes first, and the Chart data sheet holds the numbers behind each chart. The charts group the nine standing categories into five (qualify or continue; results pending; FEC review or concession; recommended for exclusion; leave of absence or other), in the Department's brand colours. Year of study is the academic year the CRS shows for each student.",
         "Postgraduate figures are not in the CRS undergraduate export and are not covered.",
     ]:
         notes.append([line])
     notes.column_dimensions["A"].width = 140
+    for wsx in wb.worksheets:   # only the active (Charts) sheet selected, so Excel does not open with grouped sheets
+        wsx.sheet_view.tabSelected = wsx is wb.active
     for wsx in wb.worksheets:
         for row in wsx.iter_rows():
             for c in row:

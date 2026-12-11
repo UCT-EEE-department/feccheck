@@ -100,7 +100,8 @@ assert _fl["year"] == 2026 and _fl["last_year"] == 2025, _fl
 assert _fl["total"] == {"EB011": 1, "TOTAL": 1} and _fl["from"] == {"RACC": {"EB011": 1, "TOTAL": 1}}, _fl
 assert _fl["now"] == {"CONT": {"EB011": 1, "TOTAL": 1}} and _fl["decided"]["TOTAL"] == 1, _fl
 _wb = _stats_wb(_rows)
-assert _wb.sheetnames == ["Standing", "Headlines", "Levels", "RACC last year", "Notes"], _wb.sheetnames
+assert _wb.sheetnames == ["Charts", "Standing", "Headlines", "Levels", "RACC last year", "Chart data", "Notes"], _wb.sheetnames
+assert _wb.active.title == "Charts" and [w_.sheet_view.tabSelected for w_ in _wb.worksheets].count(True) == 1
 _ws = _wb["RACC last year"]
 assert _ws["A2"].value == "1 student in this CRS was coded RACC or LRCC for 2025 (RACC 1). This student is CONT for 2026.", _ws["A2"].value
 assert _ws["A3"].value == "Code for 2026: your decision on the FEC page.", _ws["A3"].value
@@ -136,6 +137,31 @@ assert list(_hd) == ["Code for 2026", "EB011", "EB811", "TOTAL"], _hd
 _z = zipfile.ZipFile(io.BytesIO(base64.b64decode(a.generate_department_stats_base64(json.dumps({"rows": _rows, "year": 2026})))))
 assert not any(b"ABCDEF" in _z.read(n) or b"DOE" in _z.read(n) for n in _z.namelist()), "identifier leaked"
 print("OK RACC last year")
+
+# --- Charts (Robyn, 11 Dec 2026: "we also need graphs"): brand colours, values on the bars, captions under them ---
+_wbm = _stats_wb(_many)
+_cs = _wbm["Charts"]
+assert len(_cs._charts) == 5, len(_cs._charts)   # no qualifier in _many, so Figure 5 is a caption only
+_caps = [r_[0] for r_ in _cs.iter_rows(values_only=True) if r_[0] and str(r_[0]).startswith("Figure ")]
+assert [c_.split(".")[0] for c_ in _caps] == [f"Figure {i}" for i in range(1, 7)], _caps
+assert "no student qualifies" in _caps[4] and "The 3 students coded RACC or LRCC on the CRS for 2025" in _caps[5], _caps
+for ch_ in _cs._charts:
+    assert ch_.title is None
+    for i_, ser_ in enumerate(ch_.series):
+        _rgb = ser_.graphicalProperties.solidFill.srgbClr
+        assert str(getattr(_rgb, "value", _rgb)).upper() == a.STATS_CHART_COLOURS[i_]
+        assert ser_.dLbls.showVal
+_cdv = [r_[:2] for r_ in _wbm["Chart data"].iter_rows(values_only=True)]
+assert ("Continue (CONT)", 3) in _cdv and ("CONT", 2) in _cdv and ("FECR", 1) in _cdv, _cdv
+# Figure 2's stacked percentages: labels hidden below 5%, so the per-point label list names those points
+_f2 = _cs._charts[1]
+assert _f2.grouping == "stacked" and _f2.y_axis.scaling.max == 100
+_x = base64.b64decode(a.generate_department_stats_base64(json.dumps({"rows": _many, "year": 2026})))
+_zx = zipfile.ZipFile(io.BytesIO(_x))
+assert any(n.startswith("xl/charts/") for n in _zx.namelist())
+assert all(b"Montserrat" in _zx.read(n) for n in _zx.namelist() if n.startswith("xl/charts/chart"))
+assert not any(b"FF69B4" in _zx.read(n).upper() or b"FFC0CB" in _zx.read(n).upper() for n in _zx.namelist()), "pink"
+print("OK charts")
 
 # --- Final-year project checks (made-up finalists, tests/fixtures/synthetic_finalists.csv) ---
 fin = json.loads(a.run_browser_cohort_triage(

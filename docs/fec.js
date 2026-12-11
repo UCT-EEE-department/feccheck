@@ -5,7 +5,7 @@ const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
 const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
-const CACHE_SCHEMA_VER = "v8_20261210elec10"; // local: carries the page version, so each update (which bumps the version) rebuilds saved plans and texts
+const CACHE_SCHEMA_VER = "v8_20261211elec11"; // local: carries the page version, so each update (which bumps the version) rebuilds saved plans and texts
 const LOA_CODES = new Set(["LEAV", "LCNT", "LECR", "LFCC", "LECP", "LQUA", "LRCC", "LRNN", "LSUP"]);
 
 const LENS_INFO = {
@@ -1092,7 +1092,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261210elec10";
+    const v = "?v=20261211elec11";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },
@@ -1119,7 +1119,7 @@ import advise_student
     }
 
     pyodideReady = true;
-    pill.textContent = "FECCheck Ready ✓ (version 20261210elec10)";
+    pill.textContent = "FECCheck Ready ✓ (version 20261211elec11)";
     pill.className = "pill ok";
     updateExportBtnLabel();
 
@@ -1416,7 +1416,7 @@ function updateProcessAllBtn(progressText) {
 
 function ensureFecWorker() {
   if (fecWorker) return fecWorker;
-  fecWorker = new Worker("./fec-worker.js?v=20261210elec10"); // local: versioned, so a cached older worker is never reused
+  fecWorker = new Worker("./fec-worker.js?v=20261211elec11"); // local: versioned, so a cached older worker is never reused
   fecWorker.onmessage = async (ev) => {
     const msg = ev.data || {};
     if (msg.runId !== triageRunToken) return;

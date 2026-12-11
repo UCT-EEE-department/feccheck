@@ -199,7 +199,7 @@
           <button class="primary small" id="progFormBtn" style="background:#0f4c81;" onclick="exportProgressionForm()" disabled title="One row per student (current filter), with the Faculty progression form headings: Progression Code to N+2 information">📝 Export Progression Form Fields (.xlsx)</button>
           <button class="primary small" id="idListBtn" style="background:#0f4c81;" onclick="document.getElementById('idListInput').click()" disabled title="Upload a list of campus IDs or employee numbers (.xlsx, .csv or .txt). Exports the Faculty progression form headings, one row per student in your list's order.">📋 Form for ID List (.xlsx)</button>
           <input type="file" id="idListInput" accept=".xlsx,.xlsm,.csv,.txt" style="display:none;" onchange="onIdListFile(event)">
-          <button class="primary small" id="deptStatsBtn" style="background:#334155;" onclick="exportDepartmentStats()" disabled title="Counts for the HoD report to the FEC: standing by programme, qualifiers with FCH/HONS, credits passed and registered, supps pending, N+1, levels, and the students coded RACC last year by their code this year. All EEE students in the CRS; no names or numbers.">📈 Department Statistics (.xlsx)</button>
+          <button class="primary small" id="deptStatsBtn" style="background:#334155;" onclick="exportDepartmentStats()" disabled title="Counts and charts for the HoD report to the FEC: standing by programme, qualifiers with FCH/HONS, credits passed and registered, supps pending, N+1, levels, and the students coded RACC last year by their code this year. All EEE students in the CRS; no names or numbers.">📈 Department Statistics (.xlsx)</button>
           <button class="secondary small" onclick="document.getElementById('sessionRecoverInput').click()" title="Recover or merge decisions from an exported .xlsx Excel file or .json session backup">📂 Recover / Merge (.xlsx / .json)</button>
           <button class="secondary small" id="backupJsonBtn" onclick="downloadSessionBackupJson()" title="Download an instant lightweight .json snapshot of all saved decisions and your current position">💾 Backup (.json)</button>
           <button class="secondary small" id="clearSessionBtn" onclick="clearSavedSession()" style="color:#991b1b;" title="Delete everything this page has saved in this browser: the loaded CRS, saved results, decisions, notes and resume position">🗑 Clear Saved Session</button>
@@ -411,7 +411,7 @@
     </div>
   </main>
 
-  <script src="./gradreqs.js?v=20261210elec10"></script>
-  <script src="./fec.js?v=20261210elec10"></script>
+  <script src="./gradreqs.js?v=20261211elec11"></script>
+  <script src="./fec.js?v=20261211elec11"></script>
 </body>
 </html>
