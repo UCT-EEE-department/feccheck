@@ -4124,6 +4124,28 @@ def department_stats(rows: List[Dict[str, Any]], lens_key: str = "eoy_exam", yea
     return out
 
 
+def _np_format(n: Any, d: Any, base: str = "#,##0") -> str:
+    """Excel number format that shows a count with its percentage of d, e.g. 12 of 35 as "12 (34%)". The cell keeps
+    its plain number; only the display changes (Robyn, 11 Dec 2026: numbers and percentages in every table)."""
+    try:
+        n_, d_ = float(n or 0), float(d or 0)
+    except (TypeError, ValueError):
+        return base
+    if not n_ or not d_:
+        return base
+    p_ = 100.0 * n_ / d_
+    return f'{base}" ({"<1" if 0 < p_ < 0.5 else int(p_ + 0.5)}%)"'
+
+
+def _pct_count_format(count: Any) -> str:
+    """Excel number format for a cell holding a percentage that shows its count first, e.g. 34.3 as "12 (34%)"."""
+    try:
+        c_ = int(round(float(count or 0)))
+    except (TypeError, ValueError):
+        return '0"%"'
+    return f'"{c_:,} ("0"%)"'
+
+
 def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, header: Any, pct: Any, bold: Any) -> None:
     """Charts sheet (first) and Chart data sheet for the Department statistics workbook (Robyn, 11 Dec 2026:
     "we also need graphs"). Department brand kit: Montserrat, series colours in the kit's order, values
@@ -4171,6 +4193,8 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
             ch.y_axis.scaling.max = 100
             ch.y_axis.majorUnit = 25
             ch.y_axis.number_format = '0"%"'
+        else:
+            ch.y_axis.number_format = "#,##0"   # not the "12 (34%)" format of the data cells
         if legend:
             ch.legend.position = "b"
             ch.legend.txPr = _txt(9)
@@ -4188,7 +4212,7 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
             dl.showVal = True
             dl.showLegendKey = dl.showCatName = dl.showSerName = dl.showPercent = dl.showBubbleSize = False
             dl.dLblPos = "ctr" if inside else "outEnd"
-            dl.txPr = _txt(8, ("FFFFFF" if col != light else ink) if inside else ink, True)
+            dl.txPr = _txt(7.5 if inside else 8, ("FFFFFF" if col != light else ink) if inside else ink, True)
             off = {"showVal": False, "showLegendKey": False, "showCatName": False, "showSerName": False,
                    "showPercent": False, "showBubbleSize": False}
             dl.dLbl = [DataLabel(idx=j, **off) for j, r_ in enumerate(rows_)
@@ -4204,16 +4228,18 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
     cd.append(["The tables the charts on the Charts sheet are drawn from. Counts and percentages only, no names or student numbers."])
     cd.column_dimensions["A"].width = 46
 
-    def _table(title: str, head: List[str], rows_: List[List[Any]], fmt: str = "0") -> tuple:
+    def _table(title: str, head: List[str], rows_: List[List[Any]], fmt: Any = "#,##0") -> tuple:
+        """fmt: one number format, or fmt(i, j) for row i and value column j. The chart labels show the cells
+        in these formats, so a count reads "12 (34%)" and a percentage "12 (34%)" too."""
         cd.append([])
         cd.append([title])
         cd.cell(row=cd.max_row, column=1).font = bold
         header(cd, head)
         h = cd.max_row
-        for r_ in rows_:
+        for i, r_ in enumerate(rows_):
             cd.append(r_)
-            for c_ in cd[cd.max_row][1:]:
-                c_.number_format = fmt   # the chart labels use this format
+            for j, c_ in enumerate(cd[cd.max_row][1:len(r_)]):
+                c_.number_format = fmt(i, j) if callable(fmt) else fmt
         return h, cd.max_row
 
     def _ref(h: int, last: int, ncols: int) -> tuple:
@@ -4236,8 +4262,8 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
     wc.append([f"Department statistics in charts{of_year}"])
     wc.cell(row=1, column=1).font = Font(name="Montserrat", size=12, bold=True)
     wc.append(["Each student is counted under your decision on the FEC page where you made one, otherwise under FECCheck's code "
-               "for the chosen FEC stage. The numbers behind each chart are on the Chart data sheet. To use a chart in a report, "
-               "click it, then copy and paste it."])
+               "for the chosen FEC stage. Labels give the number and the percentage, as 12 (34%). The numbers behind each chart "
+               "are on the Chart data sheet. To use a chart in a report, click it, then copy and paste it."])
     wc.row_dimensions[2].height = 44
     wc.column_dimensions["A"].width = 97
     state = {"row": 4, "fig": 0}
@@ -4259,14 +4285,16 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
 
     # Figure 1: standing, all EEE programmes, by category
     f1_rows = [[STATS_CHART_SHORT.get(k, k), cat[k].get("TOTAL", 0)] for k, _ in STATS_CATEGORIES]
-    h, last = _table("Figure 1. Standing, all EEE programmes (number of students)", ["Standing", "Students"], f1_rows)
+    n_all = st["students"].get("TOTAL", 0)
+    h, last = _table("Figure 1. Standing, all EEE programmes (number of students)", ["Standing", "Students"], f1_rows,
+                     lambda i, j: _np_format(f1_rows[i][1], n_all))
     ch = _bar(legend=False)
     data, cats = _ref(h, last, 1)
     ch.add_data(data, titles_from_data=True)
     ch.set_categories(cats)
     _style_series(ch, f1_rows, inside=False)
-    _place(ch, 9, f"Standing of the {st['students'].get('TOTAL', 0)} EEE undergraduates in the CRS{of_year}, number of "
-                  "students in each category.")
+    _place(ch, 9, f"Standing of the {n_all} EEE undergraduates in the CRS{of_year}: number of students in each category "
+                  "and its percentage of all of them.")
 
     # Figure 2: standing by programme, % of each programme's students (five groups)
     cnt_rows, pct_rows = [], []
@@ -4274,16 +4302,17 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
         cs = _gcount(lambda k, p=p: cat[k].get(p, 0))
         cnt_rows.append([prog_label(p)] + cs)
         pct_rows.append([prog_label(p)] + _gpct(cs))
-    _table("Figure 2 counts. Standing by programme (number of students)", ["By programme"] + groups, cnt_rows)
+    _table("Figure 2 counts. Standing by programme (number of students)", ["By programme"] + groups, cnt_rows,
+           lambda i, j: _np_format(cnt_rows[i][j + 1], sum(cnt_rows[i][1:])))
     h, last = _table("Figure 2. Standing by programme (% of the programme's students)", ["By programme"] + groups, pct_rows,
-                     '0"%"')
-    ch = _bar(stacked=True, pct_axis=True)
+                     lambda i, j: _pct_count_format(cnt_rows[i][j + 1]) if cnt_rows[i][j + 1] else '0"%"')
+    ch = _bar(horizontal=False, stacked=True, pct_axis=True)   # columns leave room for "12 (34%)" labels
     data, cats = _ref(h, last, len(groups))
     ch.add_data(data, titles_from_data=True)
     ch.set_categories(cats)
     _style_series(ch, pct_rows, inside=True, min_label=5)
-    _place(ch, 10, "Standing by programme, as a percentage of each programme's students. Segments under 5% are not labelled; "
-                   "the counts are on the Chart data sheet.")
+    _place(ch, 11, "Standing by programme: number of students and percentage of each programme's students. Segments under 5% "
+                   "are not labelled; every figure is on the Chart data sheet.")
 
     # Figure 3: standing by year of study (CRS academic year), all programmes
     cbl = st.get("cat_by_level") or {}
@@ -4291,17 +4320,19 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
     lab = lambda l_: f"Year {l_}" if l_.isdigit() else "Year not shown"
     cnt_rows = [[lab(l_)] + _gcount(lambda k, l_=l_: cbl[l_].get(k, 0)) for l_ in lvls]
     pct_rows = [[r_[0]] + _gpct(r_[1:]) for r_ in cnt_rows]
-    _table("Figure 3 counts. Standing by year of study, all EEE programmes (number of students)", ["Year of study"] + groups, cnt_rows)
+    _table("Figure 3 counts. Standing by year of study, all EEE programmes (number of students)", ["Year of study"] + groups,
+           cnt_rows, lambda i, j: _np_format(cnt_rows[i][j + 1], sum(cnt_rows[i][1:])))
     h, last = _table("Figure 3. Standing by year of study, all EEE programmes (% of the students in that year)",
-                     ["Year of study"] + groups, pct_rows, '0"%"')
+                     ["Year of study"] + groups, pct_rows,
+                     lambda i, j: _pct_count_format(cnt_rows[i][j + 1]) if cnt_rows[i][j + 1] else '0"%"')
     if pct_rows:
         ch = _bar(horizontal=False, stacked=True, pct_axis=True)
         data, cats = _ref(h, last, len(groups))
         ch.add_data(data, titles_from_data=True)
         ch.set_categories(cats)
         _style_series(ch, pct_rows, inside=True, min_label=5)
-        _place(ch, 10, "Standing by year of study on the CRS, all EEE programmes, as a percentage of the students in each year. "
-                       "Segments under 5% are not labelled.")
+        _place(ch, 10, "Standing by year of study on the CRS, all EEE programmes: number of students and percentage of the "
+                       "students in each year. Segments under 5% are not labelled.")
     else:
         _place(None, 0, "Standing by year of study: no year of study was found on the CRS.")
 
@@ -4311,14 +4342,15 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
                   pct(st["cr_passed"].get(p, 0), st["cr_registered"].get(p, 0))] for p in allp]
     h, last = _table("Figure 4. Headline rates by programme (%)",
                      ["By programme", "Qualify or continue without conditions (% of students)",
-                      "Credits passed (% of credits registered)"], rate_rows, '0"%"')
+                      "Credits passed (% of credits registered)"], rate_rows,
+                     lambda i, j: _pct_count_format(good[allp[i]] if j == 0 else st["cr_passed"].get(allp[i], 0)))
     ch = _bar(pct_axis=True)
     data, cats = _ref(h, last, 2)
     ch.add_data(data, titles_from_data=True)
     ch.set_categories(cats)
     _style_series(ch, rate_rows, inside=False)
-    _place(ch, 11, "Students who qualify or continue without conditions (QUAL or CONT), as a percentage of the students "
-                   "reviewed, and credits passed this year as a percentage of credits registered (before supplementary and "
+    _place(ch, 11, "Students who qualify or continue without conditions (QUAL or CONT): number and percentage of the students "
+                   "reviewed. Credits passed this year: number and percentage of credits registered (before supplementary and "
                    "deferred results).")
 
     # Figure 5: qualifiers by class of degree
@@ -4329,15 +4361,17 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
             f_, h_ = st["fch"].get(p, 0), st["hons"].get(p, 0)
             q_rows.append([prog_label(p), f_, h_, max(q - f_ - h_, 0)])
     h, last = _table("Figure 5. Qualifiers by class of degree (number of students)",
-                     ["Qualifiers", "First-class honours (FCH)", "Honours (HONS)", "Without honours"], q_rows)
+                     ["Qualifiers", "First-class honours (FCH)", "Honours (HONS)", "Without honours"], q_rows,
+                     lambda i, j: _np_format(q_rows[i][j + 1], sum(q_rows[i][1:])))
     if q_rows:
         ch = _bar(stacked=True)
         data, cats = _ref(h, last, 3)
         ch.add_data(data, titles_from_data=True)
         ch.set_categories(cats)
-        _style_series(ch, q_rows, inside=True)
+        _style_series(ch, q_rows, inside=True, min_label=0.12 * max(sum(r_[1:]) for r_ in q_rows))
         _place(ch, max(6, 2.5 + 1.2 * len(q_rows)), "Students who qualify (QUAL), by programme and class of degree "
-                                                    "(FB9.2), number of students.")
+                                                    "(FB9.2): number and percentage of the programme's qualifiers. "
+                                                    "Small segments are not labelled.")
     else:
         _place(None, 0, "Qualifiers by class of degree: no student qualifies (QUAL) in this CRS.")
 
@@ -4346,8 +4380,9 @@ def _stats_charts(wb: Any, st: Dict[str, Any], progs: List[str], year: Any, head
     ly, ty = fl.get("last_year") or "last year", fl.get("year") or "this year"
     now = fl.get("now") or {}
     r_rows = [[c_, now[c_].get("TOTAL", 0)] for c_ in sorted(now, key=lambda c_: (c_ != "CONT", c_ != "QUAL", c_))]
+    tot_r = sum(r_[1] for r_ in r_rows)
     h, last = _table(f"Figure 6. Students coded RACC or LRCC for {ly}, by their code for {ty} (number of students)",
-                     [f"Coded RACC or LRCC for {ly}", "Students"], r_rows)
+                     [f"Coded RACC or LRCC for {ly}", "Students"], r_rows, lambda i, j: _np_format(r_rows[i][1], tot_r))
     if r_rows:
         ch = _bar(legend=False)
         data, cats = _ref(h, last, 1)
@@ -4407,6 +4442,8 @@ def generate_department_stats_base64(payload_json: str) -> str:
     header(ws, ["Category"] + cols)
     for k, label in STATS_CATEGORIES:
         ws.append([label] + [st["categories"][k].get(p, 0) for p in cols])
+        for j, p in enumerate(cols):   # shown as "12 (34%)" of the programme's students; the value stays 12
+            ws.cell(row=ws.max_row, column=j + 2).number_format = _np_format(st["categories"][k].get(p, 0), st["students"].get(p, 0))
     ws.append(["Total"] + [st["students"].get(p, 0) for p in cols])
     for c in ws[ws.max_row]:
         c.font = bold
@@ -4420,6 +4457,8 @@ def generate_department_stats_base64(payload_json: str) -> str:
     header(ws2, ["Measure"] + cols)
     reg, pas = st["cr_registered"], st["cr_passed"]
     good = {p: st["categories"]["QUAL"].get(p, 0) + st["categories"]["CONT"].get(p, 0) for p in cols}
+    racc_label = f"Coded RACC or LRCC on the CRS for last year ({fl['last_year'] or 'last year'})"
+    racc_cont_label = f"  of whom CONT this year ({fl['year'] or 'this year'})"
     rows_out = [
         ("Undergraduate students reviewed", st["students"]),
         ("Qualify (QUAL)", st["categories"]["QUAL"]),
@@ -4435,15 +4474,32 @@ def generate_department_stats_base64(payload_json: str) -> str:
         ("Students with supplementary or deferred examinations pending", st["supps_pending"]),
         ("Possible Additional Assessment candidates (FECCheck)", st["aa_candidates"]),
         ("Students at or beyond N+1 years with credits outstanding (FECCheck year count)", st["at_or_past_np1"]),
-        (f"Coded RACC or LRCC on the CRS for last year ({fl['last_year'] or 'last year'})",
-         {p: fl["total"].get(p, 0) for p in cols}),
-        (f"  of whom CONT this year ({fl['year'] or 'this year'})",
-         {p: fl["now"].get("CONT", {}).get(p, 0) for p in cols}),
+        (racc_label, {p: fl["total"].get(p, 0) for p in cols}),
+        (racc_cont_label, {p: fl["now"].get("CONT", {}).get(p, 0) for p in cols}),
         ("Students with a convener decision recorded on the FEC page", st["decided_by_convener"]),
         ("Students not yet processed (counted as Other)", st["not_processed"]),
     ]
+    # What each count is a percentage of, for the "12 (34%)" display (the values stay plain numbers)
+    studs, qual = st["students"], st["categories"]["QUAL"]
+    base_of = {"Qualify (QUAL)": studs, "  of whom first-class honours (FCH)": qual, "  of whom honours (HONS)": qual,
+               "Qualify or continue without conditions (QUAL + CONT)": studs,
+               "Credits passed this year (before supplementary and deferred results)": reg,
+               "Students who passed every course they took": studs,
+               "Students with supplementary or deferred examinations pending": studs,
+               "Possible Additional Assessment candidates (FECCheck)": studs,
+               "Students at or beyond N+1 years with credits outstanding (FECCheck year count)": studs,
+               racc_label: studs, racc_cont_label: fl["total"],
+               "Students with a convener decision recorded on the FEC page": studs,
+               "Students not yet processed (counted as Other)": studs}
     for label, d in rows_out:
         ws2.append([label] + [d.get(p, 0) if d.get(p) is not None else "" for p in cols])
+        b_ = base_of.get(label)
+        for j, p in enumerate(cols):
+            c_ = ws2.cell(row=ws2.max_row, column=j + 2)
+            if b_ is not None and isinstance(c_.value, (int, float)):
+                c_.number_format = _np_format(c_.value, b_.get(p, 0))
+            elif label.startswith("Credits"):
+                c_.number_format = "#,##0"
     ws2.column_dimensions["A"].width = 70
     for i in range(2, len(cols) + 2):
         ws2.column_dimensions[ox_col_letter(i)].width = 11
@@ -4455,6 +4511,8 @@ def generate_department_stats_base64(payload_json: str) -> str:
     for p in progs:
         d = st["levels"].get(p, {})
         ws3.append([f"{p} {STATS_PROG_NAMES.get(p, '')}".strip()] + [d.get(l, 0) for l in levels] + [sum(d.values())])
+        for j, l in enumerate(levels):   # "12 (34%)" of the programme's students
+            ws3.cell(row=ws3.max_row, column=j + 2).number_format = _np_format(d.get(l, 0), sum(d.values()))
     ws3.column_dimensions["A"].width = 40
 
     # Sheet 4: students coded RACC (or LRCC) last year, by this year's code (Robyn, 10 Dec 2026)
@@ -4498,6 +4556,8 @@ def generate_department_stats_base64(payload_json: str) -> str:
     header(ws4, [f"Code for {ty}"] + fcols)
     for c in sorted(fl["now"], key=lambda c: (c != "CONT", c != "QUAL", c)):
         ws4.append([c] + [fl["now"][c].get(p, 0) for p in fcols])
+        for j, p in enumerate(fcols):   # "12 (34%)" of the column's RACC or LRCC students
+            ws4.cell(row=ws4.max_row, column=j + 2).number_format = _np_format(fl["now"][c].get(p, 0), fl["total"].get(p, 0))
     ws4.append(["Total"] + [fl["total"].get(p, 0) for p in fcols])
     for c in ws4[ws4.max_row]:
         c.font = bold
@@ -4506,6 +4566,8 @@ def generate_department_stats_base64(payload_json: str) -> str:
     for c in STATS_FOLLOW_CODES:
         if c in fl["from"]:
             ws4.append([c] + [fl["from"][c].get(p, 0) for p in fcols])
+            for j, p in enumerate(fcols):
+                ws4.cell(row=ws4.max_row, column=j + 2).number_format = _np_format(fl["from"][c].get(p, 0), fl["total"].get(p, 0))
     ws4.column_dimensions["A"].width = 62
     for i in range(2, len(fcols) + 2):
         ws4.column_dimensions[ox_col_letter(i)].width = 11
@@ -4522,6 +4584,7 @@ def generate_department_stats_base64(payload_json: str) -> str:
         "Distinction: the 2026 EBE Handbook awards BSc(Eng) with honours or first class honours (FB9.2). Distinction applies only to BAS (FB9.1) and BSc(ConstStudies)/BSc(PropStudies) (FB9.3).",
         "RACC last year: students whose CRS year line for last year shows RACC (the RAC's concession to continue in the same faculty and programme, UCT Glossary of Higher Education Planning Terms) or LRCC (FECCheck's leave-of-absence form of RACC), counted by their code for this year: your decision where you made one on the FEC page, otherwise FECCheck's code for the chosen FEC stage. Only students in this CRS are counted, so a student coded RACC last year who is not registered this year is not included.",
         "Charts: the Charts sheet comes first, and the Chart data sheet holds the numbers behind each chart. The charts group the nine standing categories into five (qualify or continue; results pending; FEC review or concession; recommended for exclusion; leave of absence or other), in the Department's brand colours. Year of study is the academic year the CRS shows for each student.",
+        "Numbers and percentages: a count shows its percentage in brackets, for example 12 (34%). In Standing and Levels it is a percentage of the programme's students, in Headlines of the base of that row (students reviewed, qualifiers, credits registered, or the students coded RACC or LRCC last year), and in RACC last year of that column's RACC or LRCC students. Each cell keeps the plain number, so sums and formulas still work.",
         "Postgraduate figures are not in the CRS undergraduate export and are not covered.",
     ]:
         notes.append([line])

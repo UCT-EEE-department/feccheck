@@ -163,6 +163,37 @@ assert all(b"Montserrat" in _zx.read(n) for n in _zx.namelist() if n.startswith(
 assert not any(b"FF69B4" in _zx.read(n).upper() or b"FFC0CB" in _zx.read(n).upper() for n in _zx.namelist()), "pink"
 print("OK charts")
 
+# --- Numbers and percentages (Robyn, 11 Dec 2026): each count shows "12 (34%)", the cell value stays the number ---
+def _cell(ws_, label, col):
+    hdr = None
+    for row_ in ws_.iter_rows():
+        if row_[0].value in ("Category", "Measure", "Programme") or str(row_[0].value or "").startswith("Code for"):
+            hdr = [c_.value for c_ in row_]
+        elif row_[0].value == label and hdr:
+            return row_[hdr.index(col)]
+    raise AssertionError((ws_.title, label, col))
+_c = _cell(_wbm["Headlines"], "  of whom CONT this year (2026)", "TOTAL")
+assert _c.value == 2 and _c.number_format == '#,##0" (67%)"', (_c.value, _c.number_format)
+_c = _cell(_wbm["Headlines"], "Undergraduate students reviewed", "TOTAL")
+assert _c.value == 5 and "%" not in _c.number_format, _c.number_format
+_c = _cell(_wbm["Standing"], "Good academic standing (CONT)", "EB011")
+assert _c.value == 3 and _c.number_format == '#,##0" (100%)"', (_c.value, _c.number_format)
+_c = _cell(_wbm["Standing"], "Good academic standing (CONT)", "TOTAL")
+assert _c.value == 3 and _c.number_format == '#,##0" (60%)"', (_c.value, _c.number_format)
+_c = _cell(_wbm["Standing"], "Total", "TOTAL")
+assert _c.value == 5 and "%" not in _c.number_format
+_c = _cell(_wbm["RACC last year"], "CONT", "TOTAL")
+assert _c.value == 2 and _c.number_format == '#,##0" (67%)"', (_c.value, _c.number_format)
+_c = _cell(_wbm["Levels"], "EB011 Mechatronics (4-year)", "Level ?")
+assert _c.value == 3 and _c.number_format == '#,##0" (100%)"', (_c.value, _c.number_format)
+_fd = {r_[0].value: r_ for r_ in _wbm["Chart data"].iter_rows() if r_[0].value}
+assert _fd["Continue (CONT)"][1].value == 3 and _fd["Continue (CONT)"][1].number_format == '#,##0" (60%)"'
+_pr = [r_ for r_ in _wbm["Chart data"].iter_rows() if r_[0].value == "EB011 Mechatronics (4-year)"]
+assert _pr[0][1].value == 3 and _pr[1][1].value == 100 and _pr[1][1].number_format == '"3 ("0"%)"', [(c_.value, c_.number_format) for c_ in _pr[1][:2]]
+assert a._np_format(1, 300) == '#,##0" (<1%)"' and a._np_format(0, 5) == "#,##0" and a._np_format(5, 0) == "#,##0"
+assert a._pct_count_format(1234) == '"1,234 ("0"%)"'
+print("OK numbers and percentages")
+
 # --- Final-year project checks (made-up finalists, tests/fixtures/synthetic_finalists.csv) ---
 fin = json.loads(a.run_browser_cohort_triage(
     open(os.path.join(here, "fixtures", "synthetic_finalists.csv")).read(), "eoy-exam", ""))["by_id"]
