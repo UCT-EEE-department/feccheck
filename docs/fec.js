@@ -5,7 +5,7 @@ const DB_NAME = "uct_eee_feccheck_db";
 const STORE_NAME = "crs_cache";
 const DECISIONS_KEY = "uct_eee_fec_convenor_decisions_v2";
 const UI_SESSION_KEY = "uct_eee_fec_ui_session_v2";
-const CACHE_SCHEMA_VER = "v8_20261211elec11"; // local: carries the page version, so each update (which bumps the version) rebuilds saved plans and texts
+const CACHE_SCHEMA_VER = "v8_20261211elec12"; // local: carries the page version, so each update (which bumps the version) rebuilds saved plans and texts
 const LOA_CODES = new Set(["LEAV", "LCNT", "LECR", "LFCC", "LECP", "LQUA", "LRCC", "LRNN", "LSUP"]);
 
 const LENS_INFO = {
@@ -156,6 +156,16 @@ async function fetchWithFallback(paths) {
     try {
       const r = await fetch(p, { cache: "no-cache" });
       if (r.ok) return await r.text();
+    } catch (_) {}
+  }
+  throw new Error("Could not fetch asset from: " + paths.join(", "));
+}
+
+async function fetchBinaryWithFallback(paths) {
+  for (const p of paths) {
+    try {
+      const r = await fetch(p, { cache: "no-cache" });
+      if (r.ok) return new Uint8Array(await r.arrayBuffer());
     } catch (_) {}
   }
   throw new Error("Could not fetch asset from: " + paths.join(", "));
@@ -553,6 +563,8 @@ function updateExportBtnLabel() {
   if (il) il.disabled = !(pyodideReady && parsedStudents.length);
   const ds = document.getElementById("deptStatsBtn");
   if (ds) ds.disabled = btn.disabled;
+  const hr = document.getElementById("hodReportBtn");
+  if (hr) hr.disabled = btn.disabled;
 }
 
 // ---------------------------------------------------------------------------
@@ -942,50 +954,147 @@ async function exportFormForIds(ids, label) {
 }
 
 // Department statistics for the HoD report (counts only; no names or student numbers leave the page)
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+function downloadBase64(b64, mime, fileName) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function departmentStatsFileName() {
+  return `EEE_Department_FEC_Statistics_${activeLens}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+}
+
+// The Department Statistics workbook (base64), shared by the statistics and HoD report buttons
+async function departmentStatsBase64(btn) {
+  const all = parsedStudents.slice();
+  // A saved check from an older version has no codes_by_year (needed for the RACC last year sheet): check again
+  const missing = all.filter((s) => {
+    const t = triageById[s.campusId];
+    return !t || !t.lenses || !t.form_basis || !("codes_by_year" in t.form_basis);
+  });
+  const CHUNK = 25;
+  for (let start = 0; start < missing.length; start += CHUNK) {
+    btn.textContent = `⏳ Checking students (${Math.min(start + CHUNK, missing.length)}/${missing.length})…`;
+    await new Promise((r) => setTimeout(r, 15));
+    const slice = missing.slice(start, start + CHUNK);
+    pyodide.globals.set("_js_ds_crs", slice.map((s) => s.rawBlock).join("\n"));
+    pyodide.globals.set("_js_ds_deltas", JSON.stringify(activeDeltaState.entries || []));
+    const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_ds_crs, "eoy-exam", _js_ds_deltas)`));
+    triageById = { ...triageById, ...(res.by_id || {}) };
+  }
+  if (missing.length) { await saveTriageToIdb(currentCrsCacheKey, triageById); updateProcessAllBtn(); }
+  if (!openpyxlLoaded) { btn.textContent = "⏳ Loading Excel writer…"; await ensureOpenpyxl(); }
+  btn.textContent = "⏳ Building statistics…";
+  const rows = all.map((s) => ({
+    program: s.program,
+    decision: (getStudentConvenorEntry(s.campusId).decision || "").toUpperCase(),
+    triage: triageById[s.campusId] || {}
+  }));
+  const yr = Math.max(...rows.map((r) => (r.triage.form_basis && r.triage.form_basis.cyear) || 0)) || "";
+  pyodide.globals.set("_js_ds_payload", JSON.stringify({ lens_key: activeLens, year: yr, rows }));
+  return await pyodide.runPythonAsync(`advise_student.generate_department_stats_base64(_js_ds_payload)`);
+}
+
 async function exportDepartmentStats() {
   if (!pyodideReady || !parsedStudents.length) return;
   const btn = document.getElementById("deptStatsBtn");
   const origLabel = btn.textContent;
   try {
-    const all = parsedStudents.slice();
-    // A saved check from an older version has no codes_by_year (needed for the RACC last year sheet): check again
-    const missing = all.filter((s) => {
-      const t = triageById[s.campusId];
-      return !t || !t.lenses || !t.form_basis || !("codes_by_year" in t.form_basis);
-    });
-    const CHUNK = 25;
-    for (let start = 0; start < missing.length; start += CHUNK) {
-      btn.textContent = `⏳ Checking students (${Math.min(start + CHUNK, missing.length)}/${missing.length})…`;
-      await new Promise((r) => setTimeout(r, 15));
-      const slice = missing.slice(start, start + CHUNK);
-      pyodide.globals.set("_js_ds_crs", slice.map((s) => s.rawBlock).join("\n"));
-      pyodide.globals.set("_js_ds_deltas", JSON.stringify(activeDeltaState.entries || []));
-      const res = JSON.parse(await pyodide.runPythonAsync(`advise_student.run_browser_cohort_triage(_js_ds_crs, "eoy-exam", _js_ds_deltas)`));
-      triageById = { ...triageById, ...(res.by_id || {}) };
-    }
-    if (missing.length) { await saveTriageToIdb(currentCrsCacheKey, triageById); updateProcessAllBtn(); }
-    if (!openpyxlLoaded) { btn.textContent = "⏳ Loading Excel writer…"; await ensureOpenpyxl(); }
-    btn.textContent = "⏳ Building statistics…";
-    const rows = all.map((s) => ({
-      program: s.program,
-      decision: (getStudentConvenorEntry(s.campusId).decision || "").toUpperCase(),
-      triage: triageById[s.campusId] || {}
-    }));
-    const yr = Math.max(...rows.map((r) => (r.triage.form_basis && r.triage.form_basis.cyear) || 0)) || "";
-    pyodide.globals.set("_js_ds_payload", JSON.stringify({ lens_key: activeLens, year: yr, rows }));
-    const b64 = await pyodide.runPythonAsync(`advise_student.generate_department_stats_base64(_js_ds_payload)`);
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `EEE_Department_FEC_Statistics_${activeLens}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const b64 = await departmentStatsBase64(btn);
+    downloadBase64(b64, XLSX_MIME, departmentStatsFileName());
   } catch (err) {
     console.error(err);
     showFecError("Department statistics failed: " + err.message);
+  } finally {
+    btn.textContent = origLabel;
+  }
+}
+
+// HoD report to the FEC (.docx), written in the browser from the Department Statistics workbook by
+// hod_report.py, in the Faculty's format and the Department's brand. The script and its Word template
+// load on the first click, so the page starts as before. Counts only: the report holds no identifiers.
+const HOD_SETTINGS_KEY = "fec_hod_report_settings";
+const HOD_FIELDS = { hodMeeting: "fec_meeting", hodHead: "head_of_department", hodPreparedBy: "prepared_by" };
+let hodReportLoaded = false;
+
+function hodReportSettings() {
+  const out = {};
+  for (const [id, key] of Object.entries(HOD_FIELDS)) {
+    const el = document.getElementById(id);
+    out[key] = el ? el.value.trim() : "";
+  }
+  return out;
+}
+
+function saveHodReportSettings() {
+  try { localStorage.setItem(HOD_SETTINGS_KEY, JSON.stringify(hodReportSettings())); } catch (_) {}
+}
+
+function initHodReportSettings() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(HOD_SETTINGS_KEY) || "{}") || {}; } catch (_) {}
+  for (const [id, key] of Object.entries(HOD_FIELDS)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.value = saved[key] || "";
+    el.addEventListener("change", saveHodReportSettings);
+  }
+}
+
+async function ensureHodReport() {
+  if (hodReportLoaded) return;
+  const v = "?v=20261211elec12";
+  const code = await fetchWithFallback(["./py/hod_report.py" + v, "../hod_report.py" + v]);
+  pyodide.FS.writeFile("/app/hod_report.py", code, { encoding: "utf8" });
+  const template = await fetchBinaryWithFallback(["./py/hod_report_template.docx" + v, "../hod_report_template.docx" + v]);
+  pyodide.FS.writeFile("/app/hod_report_template.docx", template);
+  await pyodide.runPythonAsync("import hod_report");
+  hodReportLoaded = true;
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function exportHodReport() {
+  if (!pyodideReady || !parsedStudents.length) return;
+  const btn = document.getElementById("hodReportBtn");
+  const origLabel = btn.textContent;
+  try {
+    const statsB64 = await departmentStatsBase64(btn);
+    if (!hodReportLoaded) { btn.textContent = "⏳ Loading report writer…"; await ensureHodReport(); }
+    btn.textContent = "⏳ Writing report…";
+    saveHodReportSettings();
+    const settings = { ...hodReportSettings(), source: departmentStatsFileName() };
+    const prevInput = document.getElementById("hodPrevStats");
+    const prevFile = prevInput && prevInput.files && prevInput.files[0];
+    let prevB64 = "";
+    if (prevFile) {
+      prevB64 = bytesToBase64(new Uint8Array(await prevFile.arrayBuffer()));
+      settings.previous_source = prevFile.name;
+    }
+    pyodide.globals.set("_js_hod_stats", statsB64);
+    pyodide.globals.set("_js_hod_settings", JSON.stringify(settings));
+    pyodide.globals.set("_js_hod_prev", prevB64);
+    const res = JSON.parse(await pyodide.runPythonAsync(`hod_report.build_report_json(_js_hod_stats, _js_hod_settings, _js_hod_prev)`));
+    if (res.error) throw new Error(res.error);
+    if (res.note) console.warn("HoD report: " + res.note);
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    downloadBase64(res.docx, DOCX_MIME, `HoD_report_FEC_${res.year}_${day}.docx`);
+  } catch (err) {
+    console.error(err);
+    showFecError("HoD report failed: " + err.message);
   } finally {
     btn.textContent = origLabel;
   }
@@ -1092,7 +1201,7 @@ async function initFecEngine() {
     pill.textContent = "Loading FECCheck (3/3)…";
     pyodide.FS.mkdirTree("/app");
 
-    const v = "?v=20261211elec11";
+    const v = "?v=20261211elec12";
     const files = [
       { dest: "/app/program_defs.py", urls: ["./py/program_defs.py" + v, "../program_defs.py" + v] },
       { dest: "/app/crs_parser.py", urls: ["./py/crs_parser.py" + v, "../crs_parser.py" + v] },
@@ -1119,7 +1228,7 @@ import advise_student
     }
 
     pyodideReady = true;
-    pill.textContent = "FECCheck Ready ✓ (version 20261211elec11)";
+    pill.textContent = "FECCheck Ready ✓ (version 20261211elec12)";
     pill.className = "pill ok";
     updateExportBtnLabel();
 
@@ -1416,7 +1525,7 @@ function updateProcessAllBtn(progressText) {
 
 function ensureFecWorker() {
   if (fecWorker) return fecWorker;
-  fecWorker = new Worker("./fec-worker.js?v=20261211elec11"); // local: versioned, so a cached older worker is never reused
+  fecWorker = new Worker("./fec-worker.js?v=20261211elec12"); // local: versioned, so a cached older worker is never reused
   fecWorker.onmessage = async (ev) => {
     const msg = ev.data || {};
     if (msg.runId !== triageRunToken) return;
@@ -2414,6 +2523,7 @@ window.addEventListener("keydown", (e) => {
 
 window.addEventListener("DOMContentLoaded", async () => {
   initFecEngine();
+  initHodReportSettings();
   try { await loadConvenorDecisions(); } catch (_) {}
   try { await loadSavedDeltasFromIdb(); } catch (_) {}
   const cached = await loadCrsFromIdb();

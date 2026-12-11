@@ -200,6 +200,7 @@
           <button class="primary small" id="idListBtn" style="background:#0f4c81;" onclick="document.getElementById('idListInput').click()" disabled title="Upload a list of campus IDs or employee numbers (.xlsx, .csv or .txt). Exports the Faculty progression form headings, one row per student in your list's order.">📋 Form for ID List (.xlsx)</button>
           <input type="file" id="idListInput" accept=".xlsx,.xlsm,.csv,.txt" style="display:none;" onchange="onIdListFile(event)">
           <button class="primary small" id="deptStatsBtn" style="background:#334155;" onclick="exportDepartmentStats()" disabled title="Counts and charts for the HoD report to the FEC: standing by programme, qualifiers with FCH/HONS, credits passed and registered, supps pending, N+1, levels, and the students coded RACC last year by their code this year. All EEE students in the CRS; no names or numbers.">📈 Department Statistics (.xlsx)</button>
+          <button class="primary small" id="hodReportBtn" style="background:#003C69;" onclick="exportHodReport()" disabled title="The Head of Department report to the FEC in the Faculty's format (sections 1 to 7) and the Department's brand, with every table and graph filled from the Department Statistics. Narrative sections are left [TO COMPLETE] and postgraduate figures [TO CONFIRM]. Counts only; no names or numbers.">📄 HoD Report (.docx)</button>
           <button class="secondary small" onclick="document.getElementById('sessionRecoverInput').click()" title="Recover or merge decisions from an exported .xlsx Excel file or .json session backup">📂 Recover / Merge (.xlsx / .json)</button>
           <button class="secondary small" id="backupJsonBtn" onclick="downloadSessionBackupJson()" title="Download an instant lightweight .json snapshot of all saved decisions and your current position">💾 Backup (.json)</button>
           <button class="secondary small" id="clearSessionBtn" onclick="clearSavedSession()" style="color:#991b1b;" title="Delete everything this page has saved in this browser: the loaded CRS, saved results, decisions, notes and resume position">🗑 Clear Saved Session</button>
@@ -209,6 +210,16 @@
         <summary style="cursor:pointer;">Or paste a list of campus IDs or employee numbers for the progression form</summary>
         <textarea id="idListPaste" rows="3" style="width:100%; margin-top:0.3rem;" placeholder="One per line, or separated by commas or spaces"></textarea>
         <button class="primary small" style="background:#0f4c81;" onclick="exportFormForPastedIds()">📋 Export Form for Pasted IDs (.xlsx)</button>
+      </details>
+      <details style="margin-top:0.45rem; font-size:0.85rem;">
+        <summary style="cursor:pointer;">HoD report details (optional): meeting date, names and last year's statistics</summary>
+        <div style="display:flex; flex-wrap:wrap; gap:0.6rem; margin-top:0.35rem; align-items:flex-end;">
+          <label style="display:flex; flex-direction:column; gap:0.15rem;">FEC meeting<input type="text" id="hodMeeting" placeholder="Friday 11 December 2026" style="min-width:14rem;"></label>
+          <label style="display:flex; flex-direction:column; gap:0.15rem;">Head of Department<input type="text" id="hodHead" style="min-width:14rem;"></label>
+          <label style="display:flex; flex-direction:column; gap:0.15rem;">Prepared by<input type="text" id="hodPreparedBy" style="min-width:14rem;"></label>
+          <label style="display:flex; flex-direction:column; gap:0.15rem;">Last year's Department Statistics (.xlsx), for section 5<input type="file" id="hodPrevStats" accept=".xlsx"></label>
+        </div>
+        <div style="color:#475569; margin-top:0.3rem;">An empty field shows as [TO CONFIRM] in the report. The names and date are kept in this browser. The workbook is read only when you make the report.</div>
       </details>
       <div id="idListStatus" style="font-size:0.82rem; color:#475569; margin-top:0.25rem;"></div>
       <div id="deltaStatusBanner" class="banner info" style="display:none; margin-top:0.45rem; margin-bottom:0; border-color:#7c3aed; background:#f5f3ff; color:#4c1d95;"></div>
@@ -411,7 +422,7 @@
     </div>
   </main>
 
-  <script src="./gradreqs.js?v=20261211elec11"></script>
-  <script src="./fec.js?v=20261211elec11"></script>
+  <script src="./gradreqs.js?v=20261211elec12"></script>
+  <script src="./fec.js?v=20261211elec12"></script>
 </body>
 </html>

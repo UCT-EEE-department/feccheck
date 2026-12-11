@@ -136,7 +136,7 @@ jobs:
           mkdir -p _site/py
           cp docs/index.html docs/backseat.html docs/app.js docs/fec.html docs/fec.js docs/fec-worker.js docs/student.html docs/student.js docs/gradreqs.js docs/styles.css _site/
           printf '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0; url=./backseat.html"><script>window.location.replace("./backseat.html");</script></head><body><a href="./backseat.html">Continue to BACKSEAT</a></body></html>\n' > _site/unseat.html
-          cp program_defs.py crs_parser.py fec_check.py timetable_schedule.json uct_ee_staffadvisor.md uct_ee_studentadvisor.md _site/py/
+          cp program_defs.py crs_parser.py fec_check.py timetable_schedule.json uct_ee_staffadvisor.md uct_ee_studentadvisor.md hod_report.py hod_report_template.docx _site/py/
           cp .agents/skills/staffadvisor/scripts/advise_student.py _site/py/advise_student.py
 
       - name: "Hard POPIA CI Gate"
