@@ -3,7 +3,8 @@
 
 The report follows the Faculty's HoD report template (sections 1 to 7) in the Department's brand
 (the UCT EEE brand kit's Word template, hod_report_template.docx). Every table and graph is filled
-from the FEC page's Department Statistics workbook (EEE_Department_FEC_Statistics_*.xlsx). The
+from the FEC page's Department Statistics workbook (EEE_Department_FEC_Statistics_*.xlsx), and every
+count is shown with its percentage, as 12 (34%), with the base named in the caption. The
 narrative fields that need the Department's own judgement (challenges, recommendations, other
 matters) are left marked [TO COMPLETE], and facts the workbook does not hold (postgraduate figures,
 names) are marked [TO CONFIRM].
@@ -30,6 +31,7 @@ import os
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+from decimal import ROUND_HALF_UP, Decimal
 from xml.sax.saxutils import escape, quoteattr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -143,8 +145,33 @@ def _table(grid, first, start=0):
     return None, [], len(grid)
 
 
+def _count(v):
+    """A cell as a number: plain numbers as they are, and text such as "12", "1,234" or "12 (34%)" by its first number."""
+    if isinstance(v, bool) or v is None:
+        return 0
+    if isinstance(v, (int, float)):
+        return v
+    m = re.match(r"\s*(-?\d[\d,]*(?:\.\d+)?)", str(v))
+    return _num(m.group(1).replace(",", "")) if m else 0
+
+
+def _col_key(head):
+    """The programme code (EB011) or TOTAL that a column heading names, or None for any other column (a % column)."""
+    head = _text(head)
+    if head.upper() == "TOTAL":
+        return "TOTAL"
+    m = re.match(r"([A-Z]{2}\d{3})\b", head)
+    return m.group(1) if m and "%" not in head else None
+
+
 def _row_dict(head, row):
-    return {head[k]: (row[k] if k < len(row) and row[k] not in (None, "") else 0) for k in range(1, len(head)) if head[k]}
+    """{programme code or TOTAL: number} for one row of a table, ignoring any other column."""
+    out = {}
+    for k in range(1, len(head)):
+        key = _col_key(head[k])
+        if key and key not in out:
+            out[key] = _count(row[k]) if k < len(row) else 0
+    return out
 
 
 HEADLINE_KEYS = [  # key, test on the lower-cased label in the Headlines sheet
@@ -201,7 +228,7 @@ def load_stats(source, name=None):
     head, body, _ = _table(standing, "Category")
     if not head:
         raise ReportError(f"The Standing sheet of {label} has no table starting with 'Category'.")
-    st["programmes"] = [h for h in head[1:] if h and h.upper() != "TOTAL"]
+    st["programmes"] = [k for k in map(_col_key, head[1:]) if k and k != "TOTAL"]
     st["cats"], st["total"] = {}, {}
     for row in body:
         label = _text(row[0])
@@ -232,7 +259,8 @@ def load_stats(source, name=None):
         head, body, _ = _table(sheets["Levels"], "Programme")
         for row in body:
             code = _text(row[0]).split(" ")[0]
-            st["levels"][code] = {h: (row[k] if k < len(row) and row[k] else 0) for k, h in enumerate(head) if k and h}
+            st["levels"][code] = {h: _count(row[k]) if k < len(row) else 0 for k, h in enumerate(head)
+                                  if k and re.fullmatch(r"Level \S+|Total", h)}
     st["handbook_year"] = None
     for row in sheets.get("Notes", []):
         m = re.search(r"(20\d\d) EBE Handbook", _text(row[0]) if row else "")
@@ -251,7 +279,7 @@ def load_stats(source, name=None):
         head2, body2, _ = _table(g, "Code for", nxt)
         before = {_text(r[0]): _row_dict(head2, r) for r in body2} if head2 else {}
         st["racc"] = {"now": now, "before": before,
-                      "progs": [h for h in (head or [])[1:] if h and h.upper() != "TOTAL"]}
+                      "progs": [k for k in map(_col_key, (head or [])[1:]) if k and k != "TOTAL"]}
     return st
 
 
@@ -273,8 +301,36 @@ def n_(x):
     return f"{x:,}" if isinstance(x, int) else f"{x:,.1f}"
 
 
-def pct(a, b):
-    return f"{100.0 * a / b:.1f}%" if b else "n/a"
+def share(a, b, places=0):
+    """a as a percentage of b, rounded half up as Excel rounds it, or None when b is 0."""
+    if not b:
+        return None
+    return (Decimal(str(a)) * 100 / Decimal(str(b))).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+def pct(a, b, places=0):
+    """a as a percentage of b: "34%". A share that rounds to 0% or 100% without being exactly that shows as <1% or
+    >99%, so a percentage never claims none or all."""
+    p = share(a, b, places)
+    if p is None:
+        return "n/a"
+    step = Decimal(1).scaleb(-places)
+    if a and p == 0:
+        return f"<{step}%"
+    if a != b and p == 100:
+        return f">{100 - step}%"
+    return f"{p}%"
+
+
+def cp(n, base, places=0):
+    """A count with its percentage of base, as Robyn asked (11 Dec 2026): "12 (34%)". A zero, or a count with no
+    base, is the number alone, as in the Department Statistics workbook."""
+    return f"{n_(n)} ({pct(n, base, places)})" if n and base else n_(n)
+
+
+def vbp(n, base, one, many):
+    """The count with its percentage and its verb: "1 (3%) qualifies", "12 (34%) qualify"."""
+    return f"{cp(n, base)} {one if n == 1 else many}"
 
 
 def plural(n, one, many=None):
@@ -292,23 +348,64 @@ def join(items):
 
 
 def by_prog(st, d, fmt=None, skip_zero=False):
+    """The programmes with their values, as in "EB011 12 and EB811 3". fmt(value, programme) formats each value."""
     parts = []
     for p in st["programmes"]:
         v = V(d, p)
         if skip_zero and not v:
             continue
-        parts.append(f"{p} {fmt(v) if fmt else n_(v)}")
+        parts.append(f"{p} {fmt(v, p) if fmt else n_(v)}")
     return join(parts)
 
 
-def change(a, b, points=False):
+def prog_label(p):
+    return f"{p} {PROG_NAMES[p]}" if p in PROG_NAMES else p
+
+
+def trend(a, b, a_base=None, b_base=None, places=0):
+    """From last year's a to this year's b, and in their shares of a_base and b_base: "Up 5, up 2 percentage points"."""
     if a is None or b is None:
         return ""
     diff = round(b - a, 1)
-    if not diff:
-        return "No change"
-    unit = " percentage points" if points else ""
-    return f"{'Up' if diff > 0 else 'Down'} {n_(abs(diff))}{unit}"
+    out = f"{'Up' if diff > 0 else 'Down'} {n_(abs(diff))}" if diff else ""
+    if a_base and b_base:
+        dp = share(b, b_base, places) - share(a, a_base, places)
+        if dp:
+            moved = f"{'up' if dp > 0 else 'down'} {abs(dp)} percentage point{'' if abs(dp) == 1 else 's'}"
+            out = f"{out}, {moved}" if out else f"No change in number, {moved}"
+    return out or "No change"
+
+
+# Montserrat Regular advance widths in ems (tabular figures), to size table columns and chart label room.
+_EM = {**dict.fromkeys("0123456789", 0.66), " ": 0.26, ",": 0.21, ".": 0.21, ":": 0.21, "(": 0.33, ")": 0.33,
+       "%": 0.83, "<": 0.58, ">": 0.58, "-": 0.38, "i": 0.27, "l": 0.27, "j": 0.27, "I": 0.3, "f": 0.34, "r": 0.4,
+       "t": 0.41, "m": 1.06, "w": 0.88, "M": 0.96, "W": 1.11}
+
+
+def text_mm(text, pt):
+    """About how wide text is in Montserrat at pt points, in mm."""
+    return sum(_EM.get(c, 0.72 if c.isupper() else 0.58) for c in text) * pt * 25.4 / 72
+
+
+def fit_widths(rows, first_min=40, first_max=70, total=170):
+    """Column widths (mm) for a table of a label column and number columns: each number column wide enough for its
+    longest cell on one line in the 9pt Table Text style, and the label column the rest."""
+    ncol = len(rows[0])
+    need = [0.0] * ncol
+    for i, row in enumerate(rows):
+        if len(row) != ncol:
+            continue
+        for j in range(1, ncol):
+            words = _text(row[j]).split(" ") if i == 0 else [_text(row[j])]
+            need[j] = max(need[j], max(text_mm(w, 9) * (1.06 if i == 0 else 1) for w in words) + 4.4)
+    first = total - sum(need[1:])
+    if first < first_min:
+        scale = (total - first_min) / sum(need[1:])
+        return [first_min] + [w * scale for w in need[1:]]
+    if first > first_max:
+        extra = (first - first_max) / (ncol - 1)
+        return [first_max] + [w + extra for w in need[1:]]
+    return [first] + need[1:]
 
 
 # ----------------------------------------------------------------------------- Word document parts
@@ -316,8 +413,12 @@ def mm(v):
     return int(round(v * 1440 / 25.4))
 
 
-def runs(text, bold=False, semi=False):
-    """Text as runs, with [TO CONFIRM] and [TO COMPLETE] markers in the Placeholder Text style."""
+TABULAR = '<w14:numSpacing w14:val="tabular"/>'   # Word 2010 and later; others ignore it (mc:Ignorable w14)
+
+
+def runs(text, bold=False, semi=False, tabular=False):
+    """Text as runs, with [TO CONFIRM] and [TO COMPLETE] markers in the Placeholder Text style. tabular sets the
+    figures to tabular, as the brand kit asks for numbers that line up in tables."""
     out = []
     for part in re.split(r"(\[TO (?:CONFIRM|COMPLETE)[^\]]*\])", text):
         if not part:
@@ -330,6 +431,8 @@ def runs(text, bold=False, semi=False):
                     f'<w:color w:val="{BLACK}"/>')
         elif bold:
             rpr += "<w:b/>"
+        if tabular:
+            rpr += TABULAR
         out.append(f'<w:r>{"<w:rPr>" + rpr + "</w:rPr>" if rpr else ""}<w:t xml:space="preserve">{escape(part)}</w:t></w:r>')
     return "".join(out)
 
@@ -369,15 +472,15 @@ def table(rows, widths, header=True, keep=False):
             gs = f'<w:gridSpan w:val="{span}"/>' if span > 1 else ""
             tcb = f"<w:tcBorders><w:bottom {rule}/></w:tcBorders>" if head else ""
             xml.append(f'<w:tc><w:tcPr><w:tcW w:w="{sum(tw[col:col + span])}" w:type="dxa"/>{gs}{tcb}{mar}</w:tcPr>'
-                       f'<w:p>{ppr}{runs(_text(cell), semi=head)}</w:p></w:tc>')
+                       f'<w:p>{ppr}{runs(_text(cell), semi=head, tabular=True)}</w:p></w:tc>')
             col += span
         xml.append("</w:tr>")
     xml.append("</w:tbl>")
     return "".join(xml)
 
 
-def txpr(sz=800, color=GREY, bold=False):
-    return (f'<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{sz}" b="{1 if bold else 0}">'
+def txpr(sz=800, color=GREY, bold=False, wrap=True):
+    return (f'<c:txPr><a:bodyPr{"" if wrap else ' wrap="none"'}/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{sz}" b="{1 if bold else 0}">'
             f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Montserrat"/>'
             '<a:cs typeface="Montserrat"/></a:defRPr></a:pPr><a:endParaRPr lang="en-GB"/></a:p></c:txPr>')
 
@@ -416,8 +519,22 @@ def mini_xlsx(cats, series):
     return buf.getvalue()
 
 
-def chart_xml(cats, series, horizontal=True, label_format="0", legend=None, gap=60):
-    """A Word bar chart in the brand colours, with values on the bars and no value axis."""
+SHOW_VAL = ('<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/>'
+            '<c:showPercent val="0"/><c:showBubbleSize val="0"/>')
+NO_LINE = '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>'
+
+
+def rich(text, sz=800, color=BLACK):
+    """A data label's own text, such as "12 (34%)", in Montserrat."""
+    look = (f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Montserrat"/>'
+            '<a:cs typeface="Montserrat"/>')
+    return (f'<c:tx><c:rich><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{sz}" b="0">{look}</a:defRPr></a:pPr>'
+            f'<a:r><a:rPr lang="en-GB" sz="{sz}" b="0">{look}</a:rPr><a:t>{escape(text)}</a:t></a:r></a:p></c:rich></c:tx>')
+
+
+def chart_xml(cats, series, horizontal=True, label_format="0", legend=None, gap=60, width_mm=170):
+    """A Word bar chart in the brand colours, with values on the bars and no value axis. A series may give
+    "labels", one text per bar (a count with its percentage), shown at the end of each bar in place of the value."""
     n = len(cats)
     sers = []
     for k, s in enumerate(series):
@@ -429,27 +546,39 @@ def chart_xml(cats, series, horizontal=True, label_format="0", legend=None, gap=
             for i, c in sorted((s.get("point_colours") or {}).items()))
         str_pts = "".join(f'<c:pt idx="{i}"><c:v>{escape(_text(c))}</c:v></c:pt>' for i, c in enumerate(cats))
         num_pts = "".join(f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>' for i, v in enumerate(s["values"]) if v is not None)
+        own = "".join(f'<c:dLbl><c:idx val="{i}"/>{rich(t)}{NO_LINE}<c:dLblPos val="outEnd"/>{SHOW_VAL}</c:dLbl>'
+                      for i, t in enumerate(s.get("labels") or []) if t and s["values"][i] is not None)
         sers.append(
             f'<c:ser><c:idx val="{k}"/><c:order val="{k}"/>'
             f'<c:tx><c:strRef><c:f>Sheet1!${col}$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>{escape(s["name"])}</c:v></c:pt></c:strCache></c:strRef></c:tx>'
             f'<c:spPr><a:solidFill><a:srgbClr val="{colour}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>'
             f'<c:invertIfNegative val="0"/>{dpts}'
-            f'<c:dLbls><c:numFmt formatCode={quoteattr(label_format)} sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>'
-            f'{txpr(800, BLACK)}<c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/>'
-            '<c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>'
+            f'<c:dLbls>{own}<c:numFmt formatCode={quoteattr(label_format)} sourceLinked="0"/>{NO_LINE}'
+            f'{txpr(800, BLACK, wrap=False)}<c:dLblPos val="outEnd"/>{SHOW_VAL}</c:dLbls>'
             f'<c:cat><c:strRef><c:f>Sheet1!$A$2:$A${n + 1}</c:f><c:strCache><c:ptCount val="{n}"/>{str_pts}</c:strCache></c:strRef></c:cat>'
             f'<c:val><c:numRef><c:f>Sheet1!${col}$2:${col}${n + 1}</c:f><c:numCache><c:formatCode>General</c:formatCode>'
             f'<c:ptCount val="{n}"/>{num_pts}</c:numCache></c:numRef></c:val></c:ser>')
     show_legend = legend if legend is not None else len(series) > 1
     line = f'<c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="{SOFT}"/></a:solidFill></a:ln></c:spPr>'
-    top = max([v for s in series for v in s["values"] if isinstance(v, (int, float))] or [1])
+    top = max([v for s in series for v in s["values"] if isinstance(v, (int, float))] or [1]) or 1
+    layout, vmax = "<c:layout/>", top * 1.15
+    if horizontal:
+        # The category labels get a fixed band on the left, and the longest bar stops short enough for its label.
+        cat_w = min(58.0, max([text_mm(_text(c), 8) for c in cats] or [10]) + 5)
+        plot_w = width_mm - cat_w - 2
+        texts = [t for s in series for t in (s.get("labels") or []) if t] or [n_(top)]
+        room = min(max(text_mm(t, 8) for t in texts) + 4, 0.6 * plot_w)
+        vmax = top * plot_w / (plot_w - room)
+        layout = ('<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/>'
+                  f'<c:x val="{cat_w / width_mm:.4f}"/><c:y val="0.03"/><c:w val="{plot_w / width_mm:.4f}"/>'
+                  '<c:h val="0.94"/></c:manualLayout></c:layout>')
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         '<c:date1904 val="0"/><c:lang val="en-GB"/><c:roundedCorners val="0"/>'
-        '<c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>'
+        f'<c:chart><c:autoTitleDeleted val="1"/><c:plotArea>{layout}'
         f'<c:barChart><c:barDir val="{"bar" if horizontal else "col"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>'
         + "".join(sers) +
         f'<c:gapWidth val="{gap}"/>' + ('<c:overlap val="-5"/>' if len(series) > 1 else "") +
@@ -461,7 +590,7 @@ def chart_xml(cats, series, horizontal=True, label_format="0", legend=None, gap=
         '<c:crossAx val="50010002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/>'
         '<c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>'
         '<c:valAx><c:axId val="50010002"/>'
-        f'<c:scaling><c:orientation val="minMax"/><c:max val="{top * 1.15:.2f}"/><c:min val="0"/></c:scaling><c:delete val="1"/>'
+        f'<c:scaling><c:orientation val="minMax"/><c:max val="{vmax:.2f}"/><c:min val="0"/></c:scaling><c:delete val="1"/>'
         f'<c:axPos val="{"b" if horizontal else "l"}"/><c:numFmt formatCode="General" sourceLinked="0"/>'
         '<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>'
         '<c:crossAx val="50010001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>'
@@ -498,7 +627,7 @@ class Report:
 
     def chart(self, cats, series, caption, alt, horizontal=True, label_format="0", height_mm=None, legend=None):
         k = len(self.charts) + 1
-        self.charts.append({"xml": chart_xml(cats, series, horizontal, label_format, legend),
+        self.charts.append({"xml": chart_xml(cats, series, horizontal, label_format, legend, width_mm=170),
                             "xlsx": mini_xlsx(cats, series)})
         if height_mm is None:
             per = 4.6 * len(series) + 2.4 if horizontal else 0
@@ -591,13 +720,16 @@ def build(st, prev, settings):
     progs = st["programmes"]
     handbook = f"EBE Handbook {st['handbook_year']}" if st.get("handbook_year") else "EBE Handbook"
 
+    def students(p):
+        return V(st["total"], p)
+
     # Particulars
     r.table([
         ["FEC meeting", settings.get("fec_meeting") or TBC],
         ["Department", settings.get("department") or "Electrical Engineering"],
         ["Head of Department", settings.get("head_of_department") or TBC],
         ["Prepared by", settings.get("prepared_by") or TBC],
-        ["Programmes", join(f"{p} {PROG_NAMES.get(p, '')}".strip() for p in progs)],
+        ["Programmes", join(prog_label(p) for p in progs)],
         ["Source", f"Department Statistics from the FEC page ({st['file']}). Counts only, before supplementary and "
                    "deferred results."],
     ], [40, 130], header=False, keep=True)
@@ -607,80 +739,94 @@ def build(st, prev, settings):
                    "Notice"))
     elif N and decided < N:
         r.add(para(f"Convener decisions were recorded on the FEC page for {n_(decided)} of the {plural(N, 'student')} "
-                   f"({pct(decided, N)}). The other {n_(N - decided)} are counted by FECCheck's code, which estimates the "
-                   "FEC's decision, so these counts may change at the meeting.", "Notice"))
+                   f"({pct(decided, N)}). The other {cp(N - decided, N)} are counted by FECCheck's code, which estimates "
+                   "the FEC's decision, so these counts may change at the meeting.", "Notice"))
 
     # 1. Overview
     r.h1("1. Overview of Departmental Results")
     r.p(f"In {year} the Department reviewed {plural(N, 'undergraduate student')} in {count_words(len(progs), 'programme')}. "
-        f"Of these, {vb(qual, 'qualifies', 'qualify')} for the degree, {n_(fch)} with first-class honours and {n_(hons)} "
-        f"with honours, and a further {vb(cont, 'continues', 'continue')} in good standing, so {n_(good)} ({pct(good, N)}) "
-        f"{'qualifies or continues' if good == 1 else 'qualify or continue'} without conditions. Students passed {pct(cr_pass, cr_reg)} of the credits they registered for this year, before "
+        f"Of these, {vbp(qual, N, 'qualifies', 'qualify')} for the degree, {n_(fch)} with first-class honours and "
+        f"{n_(hons)} with honours, and a further {vbp(cont, N, 'continues', 'continue')} in good standing, so "
+        f"{vbp(good, N, 'qualifies or continues', 'qualify or continue')} without conditions. Students passed "
+        f"{n_(cr_pass)} of the {n_(cr_reg)} credits they registered for this year ({pct(cr_pass, cr_reg, 1)}), before "
         "supplementary and deferred results.")
-    trend = []
+    trend_notes = []
     if racc_total == 1:
-        trend.append(f"The one student coded RACC or LRCC in {year - 1} is {'' if racc_cont else 'not '}CONT in {year}.")
+        trend_notes.append(f"The one student coded RACC or LRCC in {year - 1} is {'' if racc_cont else 'not '}CONT in {year}.")
     elif racc_total:
-        trend.append(f"Of the {plural(racc_total, 'student')} coded RACC or LRCC in {year - 1}, {n_(racc_cont)} "
-                     f"{'is' if racc_cont == 1 else 'are'} CONT in {year} ({pct(racc_cont, racc_total)}).")
+        trend_notes.append(f"Of the {plural(racc_total, 'student')} coded RACC or LRCC in {year - 1}, "
+                           f"{vbp(racc_cont, racc_total, 'is', 'are')} CONT in {year}.")
     if np1:
-        trend.append(f"FECCheck counts {plural(np1, 'student')} at or beyond N+1 years with credits outstanding.")
+        trend_notes.append(f"FECCheck counts {plural(np1, 'student')} ({pct(np1, N)}) at or beyond N+1 years with credits "
+                           "outstanding.")
     if prev:
         pq, pn = V(prev["cats"].get("QUAL")), V(prev["total"])
         if qual == pq:
-            trend.append(f"Qualifiers held at {n_(qual)}, as in {prev['year']}.")
+            trend_notes.append(f"Qualifiers held at {n_(qual)}, as in {prev['year']}: {pct(pq, pn)} of the students "
+                               f"reviewed then and {pct(qual, N)} now.")
         else:
-            trend.append(f"Qualifiers {'rose' if qual > pq else 'fell'} from {n_(pq)} in {prev['year']} to {n_(qual)}, "
-                         f"with {plural(pn, 'student')} reviewed in {prev['year']}.")
-    trend.append(TODO + ": the Department's comment on these trends")
-    prog_rates = join(f"{p} {pct(V(h.get('cr_pass'), p), V(h.get('cr_reg'), p))}" for p in progs)
+            trend_notes.append(f"Qualifiers {'rose' if qual > pq else 'fell'} from {n_(pq)} of the "
+                               f"{plural(pn, 'student')} reviewed in {prev['year']} ({pct(pq, pn)}) to {n_(qual)} of "
+                               f"{n_(N)} ({pct(qual, N)}).")
+    trend_notes.append(TODO + ": the Department's comment on these trends")
     waiting = quas + supp + fecp
-    supp_text = (f"Supplementary or deferred examinations are pending for {plural(supps, 'student')}." if supps else
-                 "No supplementary or deferred examinations are pending.")
+    supp_text = (f"Supplementary or deferred examinations are pending for {plural(supps, 'student')} ({pct(supps, N)})."
+                 if supps else "No supplementary or deferred examinations are pending.")
     if waiting:
         parts = [f"{n_(quas)} will qualify if they pass (QUAS)" if quas else "",
                  f"{vb(supp, 'is', 'are')} coded SUPP" if supp else "",
                  f"{vb(fecp, 'is', 'are')} coded FECP" if fecp else ""]
-        supp_text += f" The year-end outcome waits on these results for {plural(waiting, 'student')}: {join(parts)}."
+        supp_text += (f" The year-end outcome waits on these results for {plural(waiting, 'student')} "
+                      f"({pct(waiting, N)}): {join(parts)}.")
+    progression = (f"Of the {plural(N, 'student')} reviewed, {vbp(cont, N, 'continues', 'continue')} in good standing, "
+                   f"{vbp(fecr, N, 'is', 'are')} referred to the FEC for review or concession and "
+                   f"{vbp(renn, N, 'is', 'are')} recommended for exclusion. ")
+    if qual:
+        progression += (f"Of the {plural(qual, 'qualifier')}, {vbp(fch, qual, 'earns', 'earn')} first-class honours and "
+                        f"{vbp(hons, qual, 'earns', 'earn')} honours. ")
+    progression += f"The BSc(Eng) is awarded with honours or first-class honours, not with distinction ({handbook}, FB9.2)."
     r.table([
         ["Summary area", "Comments and notes"],
         ["General overview of student performance (UG and PG)",
-         f"Undergraduate: {n_(passed_all)} of {plural(N, 'student')} ({pct(passed_all, N)}) passed every course they "
-         f"took, and the credit pass rate was {pct(cr_pass, cr_reg)}" + (f" ({prog_rates})" if len(progs) > 1 else "")
-         + f". Postgraduate: {TBC}"],
-        ["Notable trends or observations", " ".join(trend)],
+         f"Undergraduate: {n_(passed_all)} of the {plural(N, 'student')} ({pct(passed_all, N)}) passed every course they "
+         f"took, and together they passed {n_(cr_pass)} of the {n_(cr_reg)} credits they registered for "
+         f"({pct(cr_pass, cr_reg, 1)})." + (" Figure 1 gives each programme's credits." if len(progs) > 1 else "")
+         + f" Postgraduate: {TBC}"],
+        ["Notable trends or observations", " ".join(trend_notes)],
         ["Impact of supplementary and deferred examinations", supp_text],
-        ["Comments on progression, pass and fail, honours and distinctions",
-         f"Of the students reviewed, {vb(cont, 'continues', 'continue')} in good standing, {vb(fecr, 'is', 'are')} "
-         f"referred to the FEC for review or concession and {vb(renn, 'is', 'are')} recommended for exclusion. Of the "
-         f"{plural(qual, 'qualifier')}, {vb(fch, 'earns', 'earn')} first-class honours and {vb(hons, 'earns', 'earn')} "
-         "honours. The "
-         f"BSc(Eng) is awarded with honours or first-class honours, not with distinction ({handbook}, FB9.2)."],
+        ["Comments on progression, pass and fail, honours and distinctions", progression],
     ], [52, 118])
-    rate_cats = [f"{p} {PROG_NAMES.get(p, p).replace(' Engineering', '')}" for p in progs] + ["All programmes"]
-    rate_vals = [round(100.0 * V(h.get("cr_pass"), p) / V(h.get("cr_reg"), p), 1) if V(h.get("cr_reg"), p) else None
-                 for p in progs]
-    rate_vals.append(round(100.0 * cr_pass / cr_reg, 1) if cr_reg else None)
-    r.chart(rate_cats, [{"name": "Credits passed (%)", "values": rate_vals, "point_colours": {len(progs): SERIES[1]}}],
-            f"Credits passed in {year} as a share of credits registered, by programme, before supplementary and "
-            "deferred results.",
-            "Bar chart of the credit pass rate by programme: "
-            + join(f"{c} {v}%" for c, v in zip(rate_cats, rate_vals) if v is not None) + ".",
-            label_format='0.0"%"')
+    rate_progs = progs + (["TOTAL"] if len(progs) > 1 else [])
+    rate_cats, rate_vals, rate_labels = [], [], []
+    for p in rate_progs:
+        reg_p, pass_p = V(h.get("cr_reg"), p), V(h.get("cr_pass"), p)
+        rate_cats.append("All programmes" if p == "TOTAL" else
+                         f"{p} {PROG_NAMES[p].replace(' Engineering', '')}" if p in PROG_NAMES else p)
+        rate_vals.append(float(share(pass_p, reg_p, 1)) if reg_p else None)
+        rate_labels.append(f"{n_(pass_p)} of {n_(reg_p)} ({pct(pass_p, reg_p, 1)})" if reg_p else None)
+    r.chart(rate_cats, [{"name": "Credits passed (%)", "values": rate_vals, "labels": rate_labels,
+                         "point_colours": {len(progs): SERIES[1]} if len(progs) > 1 else {}}],
+            f"Credits passed out of credits registered in {year}, by programme, before supplementary and deferred "
+            "results. The bars show the share passed.",
+            "Bar chart of credits passed by programme: "
+            + join(f"{c} {t}" for c, t in zip(rate_cats, rate_labels) if t) + ".")
 
     # 2. End-of-year summary
     r.h1("2. End-of-Year Student Performance Summary")
-    special = join([f"{n_(fecr)} referred for review or concession (FECR/FECC)" if fecr else "",
-                    f"{n_(renn)} recommended for exclusion (RENN)" if renn else "",
-                    f"{plural(aa, 'possible Additional Assessment candidate')}" if aa else "",
-                    f"{n_(leav)} on leave of absence" if leav else ""])
+    special = join([f"{cp(fecr, N)} referred for review or concession (FECR/FECC)" if fecr else "",
+                    f"{cp(renn, N)} recommended for exclusion (RENN)" if renn else "",
+                    f"{plural(aa, 'possible Additional Assessment candidate')} ({pct(aa, N)})" if aa else "",
+                    f"{cp(leav, N)} on leave of absence" if leav else ""])
     special = f"{special[0].upper()}{special[1:]}. " if special else ""
     r.table([
         ["Item", "Number and notes"],
-        ["Total undergraduate students reviewed", f"{n_(N)}: {by_prog(st, st['total'])}"],
+        ["Total undergraduate students reviewed",
+         f"{n_(N)}: {by_prog(st, st['total'], lambda v, p: cp(v, N))}" if len(progs) > 1 else
+         f"{n_(N)}" + (f" ({progs[0]})" if progs else "")],
         ["Total Honours and postgraduate students reviewed", f"{TBC} (not in the CRS undergraduate export)"],
         ["Students completing a qualification (UG and PG)",
-         f"Undergraduate: {n_(qual)} ({by_prog(st, C['QUAL'])})"
+         f"Undergraduate: {n_(qual)} of the {plural(N, 'student')} reviewed ({pct(qual, N)})"
+         + (", by programme in section 3" if len(progs) > 1 else "")
          + (f", with {n_(quas)} more expected to qualify subject to a supplementary or deferred result" if quas else "")
          + f". Postgraduate: {TBC}"],
         ["Special or complex cases for FEC attention",
@@ -691,32 +837,50 @@ def build(st, prev, settings):
         levels = sorted({k for d in lv.values() for k in d if k.lower().startswith("level")})
         names = [("Not known" if k.endswith("?") else k.replace("Level", "Year")) for k in levels]
         rows = [["Programme"] + names + ["Total"]]
+        sums, everyone = [0] * len(levels), 0
         for p in progs:
             if p in lv:
-                rows.append([f"{p} {PROG_NAMES.get(p, '')}".strip()] + [n_(V(lv[p], k)) for k in levels]
-                            + [n_(V(st["total"], p))])
-        w = (170 - 70) / (len(levels) + 1)
-        r.table(rows, [70] + [w] * (len(levels) + 1), keep=True,
-                caption=f"Undergraduate students reviewed in {year}, by programme and year of study on the CRS.")
+                n_p = V(lv[p], "Total") or sum(V(lv[p], k) for k in levels)
+                rows.append([prog_label(p)] + [cp(V(lv[p], k), n_p) for k in levels] + [n_(n_p)])
+                sums = [a + V(lv[p], k) for a, k in zip(sums, levels)]
+                everyone += n_p
+        if len(rows) > 2:
+            rows.append(["Total"] + [cp(a, everyone) for a in sums] + [n_(everyone)])
+        r.table(rows, fit_widths(rows, first_min=50, first_max=80), keep=True,
+                caption=f"Undergraduate students reviewed in {year}, by programme and year of study on the CRS. "
+                        "Percentages are of the students in the row.")
 
     # 3. Qualifiers and awards
     r.h1("3. Qualifiers and Awards")
-    fch_by = f" ({by_prog(st, h.get('fch'), skip_zero=True)})" if fch else ""
-    hons_by = f" ({by_prog(st, h.get('hons'), skip_zero=True)})" if hons else ""
     r.table([
         ["Career", "Number and notes"],
-        ["Undergraduate qualifiers", f"{n_(qual)} ({by_prog(st, C['QUAL'])})"],
+        ["Undergraduate qualifiers", f"{n_(qual)} of the {plural(N, 'student')} reviewed ({pct(qual, N)})"
+         + ((", by programme and class of degree" if len(progs) > 1 else ", by class of degree")
+            + f" in Table {r.tables + 1}" if qual else "")],
         ["Postgraduate (Honours) qualifiers", TBC],
         ["Postgraduate (Masters) qualifiers", TBC],
         ["Distinctions and first-class honours",
-         f"First-class honours: {n_(fch)}{fch_by}. Honours: {n_(hons)}{hons_by}. Distinctions are not awarded for the "
-         f"BSc(Eng) ({handbook}, FB9.2)."],
+         (f"First-class honours: {n_(fch)} of the {plural(qual, 'qualifier')} ({pct(fch, qual)}). Honours: "
+          f"{cp(hons, qual)}. " if qual else "")
+         + f"Distinctions are not awarded for the BSc(Eng) ({handbook}, FB9.2)."],
     ], [52, 118], keep=True)
-    classes = ["First-class honours", "Honours", "Without honours"]
-    class_vals = [fch, hons, max(qual - fch - hons, 0)]
-    r.chart(classes, [{"name": "Qualifiers", "values": class_vals}],
-            f"The {n_(qual)} undergraduate qualifiers in {year} by class of degree, all programmes.",
-            "Bar chart of qualifiers by class of degree: " + join(f"{c} {v}" for c, v in zip(classes, class_vals)) + ".")
+    if qual:
+        rows = [["Programme", "Qualifiers", "First-class honours", "Honours", "Without honours"]]
+        for p in progs + (["TOTAL"] if len(progs) > 1 else []):
+            q, f_, hn = V(C["QUAL"], p), V(h.get("fch"), p), V(h.get("hons"), p)
+            rows.append(["Total" if p == "TOTAL" else prog_label(p), cp(q, students(p)), cp(f_, q), cp(hn, q),
+                         cp(max(q - f_ - hn, 0), q)])
+        r.table(rows, fit_widths(rows, first_min=50, first_max=74), keep=True,
+                caption=f"Undergraduate qualifiers in {year} by programme and class of degree. Qualifiers are a share of "
+                        "the programme's students reviewed, and each class of degree a share of its qualifiers.")
+        classes = ["First-class honours", "Honours", "Without honours"]
+        class_vals = [fch, hons, max(qual - fch - hons, 0)]
+        class_labels = [cp(v, qual) for v in class_vals]
+        r.chart(classes, [{"name": "Qualifiers", "values": class_vals, "labels": class_labels}],
+                f"The {n_(qual)} undergraduate qualifiers in {year} by class of degree, all programmes, with each class "
+                "as a share of the qualifiers.",
+                "Bar chart of qualifiers by class of degree: "
+                + join(f"{c} {t}" for c, t in zip(classes, class_labels)) + ".")
 
     # 4. Academic standing
     r.h1("4. Academic Standing and Progression")
@@ -727,107 +891,118 @@ def build(st, prev, settings):
     for key, label, _ in CATEGORIES:
         if key == "OTHER" and not other:
             continue
-        rows.append([label, n_(V(C[key])), "", ""])
+        rows.append([label, cp(V(C[key]), N), "", ""])
     rows.append(["Total", n_(N), "", ""])
     rows.append(["Special cases and recommendations", TODO])
-    r.table(rows, [98, 24, 24, 24], keep=True,
-            caption=f"Academic standing at the end of {year}, in the Faculty's format. The Honours, postgraduate and "
-                    f"Masters columns are {TBC}, as the CRS undergraduate export does not cover them.")
+    r.table(rows, [92, 26, 26, 26], keep=True,
+            caption=f"Academic standing at the end of {year}, in the Faculty's format, with undergraduate percentages of "
+                    f"the students reviewed. The Honours, postgraduate and Masters columns are {TBC}, as the CRS "
+                    "undergraduate export does not cover them.")
     rows = [["Category"] + progs + ["Total"]]
     for key, label, short in CATEGORIES:
         if key == "OTHER" and not other:
             continue
-        rows.append([short] + [n_(V(C[key], p)) for p in progs] + [n_(V(C[key]))])
-    rows.append(["Total"] + [n_(V(st["total"], p)) for p in progs] + [n_(N)])
-    w = (170 - 52) / (len(progs) + 1)
-    r.table(rows, [52] + [w] * (len(progs) + 1), keep=True,
-            caption=f"Academic standing at the end of {year} by programme.")
+        rows.append([short] + [cp(V(C[key], p), students(p)) for p in progs] + [cp(V(C[key]), N)])
+    rows.append(["Total"] + [n_(students(p)) for p in progs] + [n_(N)])
+    r.table(rows, fit_widths(rows), keep=True,
+            caption=f"Academic standing at the end of {year} by programme. Percentages are of the programme's students "
+                    "reviewed, and in the last column of all students reviewed.")
     shown = [(k, short) for k, _, short in CATEGORIES if V(C[k]) or k in ("QUAL", "CONT", "FECR", "RENN")]
-    r.chart([s for _, s in shown], [{"name": "Students", "values": [V(C[k]) for k, _ in shown]}],
-            f"Year-end decisions in {year}, all programmes.",
-            "Bar chart of year-end decisions: " + join(f"{s} {V(C[k])}" for k, s in shown) + ".")
+    labels = [cp(V(C[k]), N) for k, _ in shown]
+    r.chart([s for _, s in shown], [{"name": "Students", "values": [V(C[k]) for k, _ in shown], "labels": labels}],
+            f"Year-end decisions in {year}, all programmes, with each decision as a share of the {n_(N)} students "
+            "reviewed.",
+            "Bar chart of year-end decisions: " + join(f"{s} {t}" for (_, s), t in zip(shown, labels)) + ".")
 
     racc = st.get("racc")
     if racc and racc["now"]:
-        r.h2(f"Students Coded RACC or LRCC in {year - 1}")
+        r.h2(f"Students coded RACC or LRCC in {year - 1}")
         tot = sum(V(d) for d in racc["now"].values())
         n_cont = V(racc["now"].get("CONT"))
-        split = join(f"{c} {n_(V(d))}" for c, d in racc["before"].items() if V(d))
-        split = f" ({split})" if split else ""
+        before = [(c, V(d)) for c, d in racc["before"].items() if V(d)]
+        coded = before[0][0] if len(before) == 1 else "RACC or LRCC"
         if tot == 1:
             code = next(iter(racc["now"]))
-            first = (f"One student in the {year} CRS was coded RACC or LRCC for {year - 1}{split}. This student "
+            first = (f"One student in the {year} CRS was coded {coded} for {year - 1}. This student "
                      + (f"is CONT for {year}." if n_cont else f"has no code for {year} yet." if code == "NO CODE YET"
                         else f"is {code} for {year}, not CONT."))
         else:
-            first = (f"Of the students in the {year} CRS, {n_(tot)} were coded RACC or LRCC for {year - 1}{split}, and "
-                     + (f"none of them is CONT for {year}." if not n_cont else
-                        f"{n_(n_cont)} of them {'is' if n_cont == 1 else 'are'} CONT for {year} ({pct(n_cont, tot)})."))
+            split = (": " + join(f"{c} {cp(v, tot)}" for c, v in before)) if len(before) > 1 else ""
+            first = (f"Of the students in the {year} CRS, {n_(tot)} were coded {coded} for {year - 1}{split}. "
+                     + (f"None of them is CONT for {year}." if not n_cont else
+                        f"Of these {n_(tot)}, {vbp(n_cont, tot, 'is', 'are')} CONT for {year}."))
         r.p(first + f" The code for {year} is the convener's decision where one was recorded on the FEC page, otherwise "
             f"FECCheck's code. Students coded RACC or LRCC in {year - 1} who are not registered in {year} are not in the "
             "CRS and are not counted.")
         rp = racc["progs"]
         order = sorted(racc["now"], key=lambda c: (c != "CONT", c != "QUAL", c))
+        col = {p: sum(V(d, p) for d in racc["now"].values()) for p in rp}
         rows = [[f"Code for {year}"] + rp + ["Total"]]
         for c in order:
-            rows.append([c] + [n_(V(racc["now"][c], p)) for p in rp] + [n_(V(racc["now"][c]))])
-        rows.append(["Total"] + [n_(sum(V(d, p) for d in racc["now"].values())) for p in rp] + [n_(tot)])
-        w = (170 - 40) / (len(rp) + 1)
-        r.table(rows, [40] + [w] * (len(rp) + 1), keep=True,
-                caption=f"Students coded RACC or LRCC on the CRS for {year - 1}, by their code for {year}.")
-        r.chart(order, [{"name": "Students", "values": [V(racc["now"][c]) for c in order]}],
-                f"The {year} codes of the students coded RACC or LRCC in {year - 1}.",
+            rows.append([c] + [cp(V(racc["now"][c], p), col[p]) for p in rp] + [cp(V(racc["now"][c]), tot)])
+        rows.append(["Total"] + [n_(col[p]) for p in rp] + [n_(tot)])
+        r.table(rows, fit_widths(rows, first_min=34, first_max=60), keep=True,
+                caption=f"Students coded RACC or LRCC on the CRS for {year - 1}, by their code for {year}. Percentages are "
+                        "of the programme's students coded RACC or LRCC, and in the last column of all of them.")
+        labels = [cp(V(racc["now"][c]), tot) for c in order]
+        r.chart(order, [{"name": "Students", "values": [V(racc["now"][c]) for c in order], "labels": labels}],
+                f"The {year} codes of the {plural(tot, 'student')} coded RACC or LRCC in {year - 1}, with each code as a "
+                "share of them.",
                 "Bar chart of this year's codes for last year's RACC and LRCC students: "
-                + join(f"{c} {V(racc['now'][c])}" for c in order) + ".")
+                + join(f"{c} {t}" for c, t in zip(order, labels)) + ".")
 
     # 5. Comparative performance
     r.h1("5. Comparative Performance")
     py = prev["year"] if prev else year - 1
+    bases = ("Percentages are of the students reviewed that year, for the honours rows of that year's qualifiers, and for "
+             "credits passed of the credits registered.")
     if prev:
         ph = prev["h"]
 
         def pv(k):
             return V(prev["cats"].get(k))
-        p_good, p_N = pv("QUAL") + pv("CONT"), V(prev["total"])
-        p_rate = round(100.0 * V(ph.get("cr_pass")) / V(ph.get("cr_reg")), 1) if V(ph.get("cr_reg")) else None
-        c_rate = round(100.0 * cr_pass / cr_reg, 1) if cr_reg else None
-        p_share = round(100.0 * p_good / p_N, 1) if p_N else None
-        c_share = round(100.0 * good / N, 1) if N else None
+        p_N, p_qual = V(prev["total"]), pv("QUAL")
+        p_good, p_fch, p_hons = p_qual + pv("CONT"), V(ph.get("fch")), V(ph.get("hons"))
+        p_reg, p_pass = V(ph.get("cr_reg")), V(ph.get("cr_pass"))
         comp = [
-            ["Undergraduate students reviewed", n_(p_N), n_(N), change(p_N, N)],
-            ["Undergraduate completions", n_(pv("QUAL")), n_(qual), change(pv("QUAL"), qual)],
-            ["First-class honours", n_(V(ph.get("fch"))), n_(fch), change(V(ph.get("fch")), fch)],
-            ["Honours", n_(V(ph.get("hons"))), n_(hons), change(V(ph.get("hons")), hons)],
-            ["Qualify or continue without conditions", pct(p_good, p_N), pct(good, N), change(p_share, c_share, True)],
-            ["Credit pass rate", "n/a" if p_rate is None else f"{p_rate:.1f}%", "n/a" if c_rate is None else f"{c_rate:.1f}%",
-             change(p_rate, c_rate, True)],
-            ["Referred for review (FECR/FECC)", n_(pv("FECR")), n_(fecr), change(pv("FECR"), fecr)],
-            ["Recommended for exclusion (RENN)", n_(pv("RENN")), n_(renn), change(pv("RENN"), renn)],
+            ["Undergraduate students reviewed", n_(p_N), n_(N), trend(p_N, N)],
+            ["Undergraduate completions", cp(p_qual, p_N), cp(qual, N), trend(p_qual, qual, p_N, N)],
+            ["First-class honours", cp(p_fch, p_qual), cp(fch, qual), trend(p_fch, fch, p_qual, qual)],
+            ["Honours", cp(p_hons, p_qual), cp(hons, qual), trend(p_hons, hons, p_qual, qual)],
+            ["Qualify or continue without conditions", cp(p_good, p_N), cp(good, N), trend(p_good, good, p_N, N)],
+            ["Credits passed", cp(p_pass, p_reg, 1), cp(cr_pass, cr_reg, 1), trend(p_pass, cr_pass, p_reg, cr_reg, 1)],
+            ["Referred for review (FECR/FECC)", cp(pv("FECR"), p_N), cp(fecr, N), trend(pv("FECR"), fecr, p_N, N)],
+            ["Recommended for exclusion (RENN)", cp(pv("RENN"), p_N), cp(renn, N), trend(pv("RENN"), renn, p_N, N)],
         ]
+        caption = f"Undergraduate figures for {py} and {year} from the FEC page's Department Statistics. {bases}"
     else:
         comp = [
             ["Undergraduate students reviewed", TBC, n_(N), ""],
-            ["Undergraduate completions", TBC, n_(qual), ""],
-            ["First-class honours and honours awarded", TBC, f"{n_(fch)} and {n_(hons)}", ""],
-            ["Credit pass rate", TBC, pct(cr_pass, cr_reg), ""],
+            ["Undergraduate completions", TBC, cp(qual, N), ""],
+            ["First-class honours", TBC, cp(fch, qual), ""],
+            ["Honours", TBC, cp(hons, qual), ""],
+            ["Credits passed", TBC, cp(cr_pass, cr_reg, 1), ""],
         ]
+        caption = (f"Undergraduate figures for {year} from the FEC page's Department Statistics. {bases} The {py} column "
+                   f"is {TBC}.")
     comp += [["Postgraduate completions (Honours)", TBC, TBC, ""], ["Postgraduate completions (Masters)", TBC, TBC, ""]]
-    r.table([["Measure", str(py), str(year), "Comments and trend"]] + comp, [70, 30, 30, 40], keep=True,
-            caption=(f"Undergraduate figures for {py} and {year} from the FEC page's Department Statistics." if prev else
-                     f"Undergraduate figures for {year} from the FEC page's Department Statistics. The {py} column is "
-                     f"{TBC}."))
+    r.table([["Measure", str(py), str(year), "Comments and trend"]] + comp, [58, 32, 32, 48], keep=True, caption=caption)
     if prev:
-        measures = [("Qualifiers", pv("QUAL"), qual), ("Honours (all classes)", V(ph.get("fch")) + V(ph.get("hons")), fch + hons),
-                    ("FEC review (FECR)", pv("FECR"), fecr), ("Exclusion (RENN)", pv("RENN"), renn)]
-        cats, vals, colours = [], [], {}
-        for label, a, b in measures:
+        measures = [("Qualifiers", p_qual, p_N, qual, N),
+                    ("Honours (all classes)", p_fch + p_hons, p_qual, fch + hons, qual),
+                    ("FEC review (FECR)", pv("FECR"), p_N, fecr, N),
+                    ("Exclusion (RENN)", pv("RENN"), p_N, renn, N)]
+        cats, vals, labels, colours = [], [], [], {}
+        for label, a, a_base, b, b_base in measures:
             cats += [f"{label}, {py}", f"{label}, {year}"]
             vals += [a, b]
+            labels += [cp(a, a_base), cp(b, b_base)]
             colours[len(vals) - 1] = SERIES[1]
-        r.chart(cats, [{"name": "Students", "values": vals, "point_colours": colours}],
-                f"Undergraduate outcomes in {py} and {year}, all programmes, with {year} in dark blue.",
-                "Bar chart comparing " + str(py) + " and " + str(year) + ": "
-                + join(f"{label} {a} and {b}" for label, a, b in measures) + ".")
+        r.chart(cats, [{"name": "Students", "values": vals, "labels": labels, "point_colours": colours}],
+                f"Undergraduate outcomes in {py} and {year}, all programmes, with {year} in dark blue. Percentages are of "
+                "the students reviewed that year, and for honours of that year's qualifiers.",
+                f"Bar chart comparing {py} and {year}: "
+                + join(f"{label} {cp(a, ab)} and {cp(b, bb)}" for label, a, ab, b, bb in measures) + ".")
 
     # 6 and 7: the Department's own words
     r.h1("6. Challenges and Recommendations")

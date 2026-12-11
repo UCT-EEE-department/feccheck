@@ -64,6 +64,60 @@ for surname, first in re.findall(r'^"([A-Z]+),([A-Z]+)"', crs, re.M):
         assert word.encode() not in everything, word
 # House style: no em dashes, semicolons or exclamation marks in the generated text
 assert "—" not in text and ";" not in text and "!" not in text
+# Brand kit: tabular figures in tables, subheads in sentence case
+assert 'w14:numSpacing w14:val="tabular"' in doc
+assert "Students Coded" not in text
+
+# Numbers with their percentages, as Robyn asked (11 Dec 2026): "12 (34%)" in the tables and on every graph's bars
+assert h.pct(1, 8) == "13%" and h.pct(1, 3, 1) == "33.3%" and h.pct(0, 5) == "0%"   # rounded half up, as Excel does
+assert h.pct(1, 1000) == "<1%" and h.pct(999, 1000) == ">99%" and h.pct(5, 5) == "100%" and h.pct(1, 0) == "n/a"
+assert h.cp(12, 35) == "12 (34%)" and h.cp(0, 35) == "0" and h.cp(3, 0) == "3" and h.cp(1234, 2000) == "1,234 (62%)"
+assert h.trend(10, 12, 100, 100) == "Up 2, up 2 percentage points" and h.trend(5, 5) == "No change"
+assert h.trend(10, 10, 100, 50) == "No change in number, up 10 percentage points"
+assert re.search(r"\b\d+ \(\d+%\)", text), "no table cell shows a number with its percentage"
+assert f"In {year} the Department reviewed {len(tri)} undergraduate students" in text
+label = re.compile(r"^[\d,]+(?: of [\d,]+)?(?: \([<>]?\d+(?:\.\d)?%\))?$")
+for n in charts:
+    xml = z.read(n).decode("utf-8")
+    texts = re.findall(r"<a:t>([^<]*)</a:t>", xml)
+    points = len(re.findall(r"<c:dLbl>", xml))
+    assert points and len(texts) == points, (n, points, texts)
+    assert all(label.match(t) for t in texts), (n, texts)
+    assert any("%" in t for t in texts), (n, texts)
+    assert 'wrap="none"' in xml   # a label stays on one line
+
+# The workbook's cells are read as numbers even if a later workbook shows them as text such as "12 (34%)",
+# and columns that are not programme codes or TOTAL (such as "EB011 %") are left out
+assert h._count("12 (34%)") == 12 and h._count("1,234") == 1234 and h._count(7) == 7 and h._count(None) == 0
+assert h._col_key("EB011") == "EB011" and h._col_key("Total") == "TOTAL" and h._col_key("EB011 %") is None
+raw = base64.b64decode(stats)
+zin = zipfile.ZipFile(io.BytesIO(raw))
+rid = re.search(r'<sheet [^>]*name="Standing"[^>]*r:id="([^"]+)"', zin.read("xl/workbook.xml").decode()).group(1)
+target = re.search(r'Id="%s"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="%s"' % (rid, rid),
+                   zin.read("xl/_rels/workbook.xml.rels").decode())
+part = (target.group(1) or target.group(2)).lstrip("/")
+part = part if part.startswith("xl/") else "xl/" + part
+
+
+def as_text(m):
+    col, attrs, v = m.group(1), m.group(3), m.group(4)
+    if col == "A" or " t=" in attrs.replace(' t="n"', ""):
+        return m.group(0)
+    return f'<c r="{col}{m.group(2)}"{attrs.replace(' t="n"', "")} t="inlineStr"><is><t>{v} (50%)</t></is></c>'
+
+
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as zout:
+    for item in zin.namelist():
+        data = zin.read(item)
+        if item == part:
+            data, k = re.subn(r'<c r="([A-Z]+)(\d+)"([^>]*)><v>(\d+)</v></c>', as_text, data.decode())
+            data = data.encode()
+            assert data.count(b"(50%)") >= 9, data.count(b"(50%)")   # the counts are now text
+        zout.writestr(item, data)
+plain, texty = h.load_stats(raw), h.load_stats(buf.getvalue())
+assert texty["cats"] == plain["cats"] and texty["total"] == plain["total"] and texty["programmes"] == plain["programmes"]
+assert any(v for d in texty["cats"].values() for v in d.values())
 
 # Last year's workbook fills section 5 (here the same workbook, so the year mismatch is noted)
 res2 = json.loads(h.build_report_json(stats, json.dumps(settings), stats))
