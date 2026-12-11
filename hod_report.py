@@ -638,7 +638,8 @@ class Report:
         cx, cy = int(170 * 36000), int(height_mm * 36000)
         self.figures += 1
         self.add(
-            '<w:p><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="0"/></w:pPr><w:r><w:drawing>'
+            # single spacing: the body text is at 1.15 lines, which would add space above the chart too
+            '<w:p><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:drawing>'
             f'<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/>'
             f'<wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{4000 + k}" name="Figure {self.figures}" descr={quoteattr(alt)}/>'
             '<wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'

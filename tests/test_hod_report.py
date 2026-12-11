@@ -77,6 +77,15 @@ assert not any(b"svgBlip" in z.read(n) or b"<w:drawing>" in z.read(n) for n in n
 pic_ids = [i for n in names if re.match(r"word/(document|header\d+|footer\d+)\.xml$", n)
            for i in re.findall(r'<wp:docPr id="(\d+)"', z.read(n).decode("utf-8"))]
 assert len(pic_ids) == len(set(pic_ids)) and len(pic_ids) >= 2 + len(charts), pic_ids
+# Body text at 1.15 lines (Robyn, 11 Dec 2026), with tables, the footer and the pictures and charts at single spacing
+sty = z.read("word/styles.xml").decode("utf-8")
+def style_spacing(sid):
+    return re.search(r"<w:spacing\b[^>]*/>", re.search(r'<w:style [^>]*w:styleId="%s"[^>]*>(.*?)</w:style>' % sid, sty, re.S).group(1)).group(0)
+assert 'w:line="276" w:lineRule="auto"' in style_spacing("Normal"), style_spacing("Normal")
+for sid in ("TableText", "RunningFooter"):
+    assert 'w:line="240" w:lineRule="auto"' in style_spacing(sid), (sid, style_spacing(sid))
+pic_paras = [p for p in re.findall(r"<w:p[ >].*?</w:p>", doc, re.S) if "<w:drawing" in p]
+assert len(pic_paras) >= 2 + len(charts) and all('w:line="240" w:lineRule="auto"' in p for p in pic_paras)
 # Brand kit: tabular figures in tables, subheads in sentence case
 assert 'w14:numSpacing w14:val="tabular"' in doc
 assert "Students Coded" not in text
