@@ -36,6 +36,9 @@ parts = "".join(z.read(n).decode("utf-8") for n in names if re.match(r"word/(doc
 assert not re.search(r"\{\{[A-Z_]+\}\}", parts), re.findall(r"\{\{[A-Z_]+\}\}", parts)
 for v in ("Friday 11 December 2026", "Prof A.B. Example", "C. Example", settings["source"]):
     assert v in text, v
+# The sign-off date is the day the report is made, as on the masthead (Robyn, 12 Dec 2026)
+assert f"Date {h.long_date()}" in text and text.count(h.long_date()) >= 2, text[-300:]
+assert h.long_date(h.dt.date(2026, 12, 2)) == "2 December 2026"
 # The Faculty's sections, with the Department's own words left to the Department
 for sec in ("1. Overview of Departmental Results", "2. End-of-Year Student Performance Summary",
             "3. Qualifiers and Awards", "4. Academic Standing and Progression", "5. Comparative Performance",
